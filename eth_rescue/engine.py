@@ -6,13 +6,16 @@ from enum import IntEnum
 from functools import partial
 
 from eth_account.signers.local import LocalAccount
+from hexbytes import HexBytes
 from web3.exceptions import TransactionNotFound
 from web3.types import TxReceipt
 
 from eth_rescue.bundle import (
     BUNDLE_BLOCK_RANGE,
+    BundleLimitError,
     DEFAULT_GAS_MULTIPLIER,
     MAX_LEGACY_ACTIONS,
+    RESCUE_REQUEST_TTL,
     ZERO_ADDRESS,
     BundlePreparer,
     delegation_target,
@@ -23,8 +26,15 @@ from eth_rescue.bundle import (
 )
 from eth_rescue.checks import evaluate_checks, infer_checks, snapshot_checks
 from eth_rescue.contract import ACTION_RESULT_TOPIC, require_rescue_contract
+from eth_rescue.debug import Trace
 from eth_rescue.delegation import replay_delegates
-from eth_rescue.relay import SECONDS_PER_BLOCK, RelayWeb3
+from eth_rescue.relay import (
+    SECONDS_PER_BLOCK,
+    PrivateRPC,
+    RateLimited,
+    RelayRPCError,
+    RelayWeb3,
+)
 from eth_rescue.report import Reporter
 from eth_rescue.types import (
     RETRYABLE,
@@ -53,6 +63,11 @@ MAX_REBUILDS = 5
 NOT_FUNDED = "Gas wallet was not funded in time."
 # Extra tip that is almost certainly a typo (e.g. "2500" for "2.5").
 HIGH_PRIORITY_FEE_GWEI = Decimal(50)
+# Seconds between attempts while a private RPC refuses a send as rate limited.
+RATE_LIMIT_WAITS = (3, 6, 12, 24)
+# A private transaction is sent once, so it is only worth watching until the
+# rescue request it carries expires.
+MAX_PRIVATE_BLOCKS = RESCUE_REQUEST_TTL // SECONDS_PER_BLOCK
 
 
 class ExitCode(IntEnum):
@@ -86,6 +101,10 @@ class RescueContext:
     extra_priority_fee_gwei: Decimal = Decimal(0)
     gas_multiplier: Decimal = DEFAULT_GAS_MULTIPLIER
     max_blocks: int = DEFAULT_MAX_BLOCKS
+    # Sends the rescue here instead of as a Flashbots bundle.
+    private_rpc: PrivateRPC | None = None
+    # Receives extra diagnostics for the debug file; None when there is none.
+    trace: Trace | None = None
     funding_timeout: float = DEFAULT_FUNDING_TIMEOUT
     poll_interval: float = SECONDS_PER_BLOCK
     head_timeout: float = DEFAULT_HEAD_TIMEOUT
@@ -97,7 +116,7 @@ class RescueContext:
     def prepare(
         self, preparer: BundlePreparer, prepared: list[PreparedAction]
     ) -> PreparedBundle:
-        return preparer(
+        bundle = preparer(
             self.w3,
             self.compromised,
             self.gas,
@@ -105,6 +124,51 @@ class RescueContext:
             self.destination,
             self.extra_priority_fee_gwei,
         )
+        _trace_bundle(self, bundle)
+        return bundle
+
+
+def _trace_bundle(ctx: RescueContext, bundle: PreparedBundle) -> None:
+    if ctx.trace is None:
+        return
+    ctx.trace(
+        "prepared",
+        target_block=bundle.target_block,
+        compromised_nonce=bundle.compromised_nonce,
+        gas_nonce=bundle.gas_nonce,
+        priority_fee=bundle.priority_fee,
+        max_fee_per_gas=bundle.max_fee_per_gas,
+        required_funding=bundle.required_funding,
+        predicted=bundle.predicted,
+        transactions=[
+            {
+                "role": transaction.role,
+                "hash": transaction.hash,
+                "bytes": len(transaction.signed_transaction),
+            }
+            for transaction in bundle.transactions
+        ],
+    )
+
+
+def _trace_missed_block(ctx: RescueContext, number: int) -> None:
+    """Who built a target block that left the rescue out, and what it had room for."""
+    if ctx.trace is None:
+        return
+    try:
+        block = ctx.w3.eth.get_block(number)
+        ctx.trace(
+            "missed_block",
+            block=number,
+            builder=bytes(block["extraData"]).decode(errors="replace"),
+            fee_recipient=block["miner"],
+            base_fee=block["baseFeePerGas"],
+            gas_used=block["gasUsed"],
+            gas_limit=block["gasLimit"],
+            compromised_nonce=ctx.w3.eth.get_transaction_count(ctx.compromised.address),
+        )
+    except Exception as e:  # diagnostics never affect the rescue
+        ctx.trace("missed_block", block=number, error=str(e))
 
 
 @dataclass(frozen=True)
@@ -407,6 +471,45 @@ def _submit(ctx: RescueContext, bundle: PreparedBundle, block_count: int) -> Non
             )
 
 
+def _send_private_transaction(
+    ctx: RescueContext, private_rpc: PrivateRPC, signed_transaction: HexBytes
+) -> None:
+    for wait in RATE_LIMIT_WAITS:
+        try:
+            private_rpc.send_transaction(signed_transaction)
+            return
+        except RateLimited:
+            ctx.reporter.message(
+                "warning",
+                f"{private_rpc.label} is rate limiting; retrying in {wait} seconds.",
+            )
+            ctx.sleep(wait)
+    private_rpc.send_transaction(signed_transaction)
+
+
+def _submit_privately(
+    ctx: RescueContext,
+    private_rpc: PrivateRPC,
+    signed_transaction: HexBytes,
+    first_block: int,
+    block_count: int,
+) -> Stop | None:
+    """Send the rescue transaction once. An explicit rejection ends the run; any
+    other failure may still have delivered it, so the caller watches anyway."""
+    ctx.progress.sent = True
+    ctx.reporter.message("info", f"Sending through {private_rpc.label}, not Flashbots.")
+    ctx.reporter.submitting(first_block, first_block + block_count - 1)
+    try:
+        _send_private_transaction(ctx, private_rpc, signed_transaction)
+    except RelayRPCError as e:
+        return Stop(f"{private_rpc.label} rejected the transaction: {e}")
+    except Exception as e:
+        ctx.reporter.message(
+            "warning", f"{private_rpc.label} did not confirm the transaction: {e}"
+        )
+    return None
+
+
 def _stale(ctx: RescueContext, bundle: PreparedBundle) -> bool:
     return _block_number(ctx) >= bundle.target_block
 
@@ -442,6 +545,7 @@ def _watch_window(
         inclusion = _find_inclusion(ctx, submitted)
         if inclusion is not None:
             return inclusion
+        _trace_missed_block(ctx, target)
     return None
 
 
@@ -488,9 +592,12 @@ def _send_windows(
     submitted: Submitted,
     drop_failing: bool,
 ) -> Inclusion | Stop:
+    max_blocks, window = ctx.max_blocks, BUNDLE_BLOCK_RANGE
+    if ctx.private_rpc is not None:
+        max_blocks = window = min(ctx.max_blocks, MAX_PRIVATE_BLOCKS)
     blocks_sent = 0
     rebuilds = 0
-    while blocks_sent < ctx.max_blocks:
+    while blocks_sent < max_blocks:
         inclusion = _find_inclusion(ctx, submitted)
         if inclusion is not None:
             return inclusion
@@ -553,15 +660,28 @@ def _send_windows(
             continue
 
         rebuilds = 0
-        block_count = min(BUNDLE_BLOCK_RANGE, ctx.max_blocks - blocks_sent)
-        _submit(ctx, bundle, block_count)
+        block_count = min(window, max_blocks - blocks_sent)
+        rejected = None
+        if ctx.private_rpc is None:
+            _submit(ctx, bundle, block_count)
+        else:
+            [transaction] = bundle.transactions
+            rejected = _submit_privately(
+                ctx,
+                ctx.private_rpc,
+                transaction.signed_transaction,
+                bundle.target_block,
+                block_count,
+            )
         submitted.append((bundle, tuple(active)))
+        if rejected is not None:
+            return rejected
         blocks_sent += block_count
         outcome = _watch_window(ctx, submitted, bundle.target_block, block_count)
         if outcome is not None:
             return outcome
 
-    return Stop(f"Not included after {ctx.max_blocks} blocks.")
+    return Stop(f"Not included after {max_blocks} blocks.")
 
 
 def _report_predictions(
@@ -927,6 +1047,13 @@ def _describe(
         "leftover ETH)",
     )
     say("info", f"Gas wallet:         {ctx.gas.address} (pays every fee)")
+    if ctx.private_rpc is not None:
+        say(
+            "warning",
+            f"Submission:         {ctx.private_rpc.label}, a private RPC, instead of "
+            "Flashbots. It is trusted to keep the transaction private, and a rescue "
+            "that lands but reverts still costs gas.",
+        )
     if ctx.extra_priority_fee_gwei > HIGH_PRIORITY_FEE_GWEI:
         say(
             "warning",
@@ -1018,8 +1145,23 @@ def _finish(
     return ExitCode.OK
 
 
+def _single_transaction(preparer: BundlePreparer) -> BundlePreparer:
+    def prepare(*args) -> PreparedBundle:
+        bundle = preparer(*args)
+        if len(bundle.transactions) != 1:
+            raise BundleLimitError(
+                f"The rescue needs {len(bundle.transactions)} transactions, which "
+                "only a Flashbots bundle keeps together. Split the plan into "
+                "smaller plans, or run it without --submit-via."
+            )
+        return bundle
+
+    return prepare
+
+
 def _rescue_7702(ctx: RescueContext) -> BundlePreparer:
-    return partial(prepare_7702_bundle, rescue_contract=ctx.rescue_contract)
+    preparer = partial(prepare_7702_bundle, rescue_contract=ctx.rescue_contract)
+    return preparer if ctx.private_rpc is None else _single_transaction(preparer)
 
 
 def simulate(

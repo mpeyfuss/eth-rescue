@@ -46,7 +46,7 @@ It still simulates on the Flashbots relay and asks before sending. It then sends
 - You trust MEV Blocker to keep the transaction private. Anyone who sees it early can race it, though they cannot change where the assets go.
 - A transaction that lands but reverts still costs gas.
 
-If that does not land either, add `--debug-file debug.ndjson` to `simulate` or `run` and send the file to whoever is helping you. It records every relay and MEV Blocker response, the nonces and fees of each bundle, and who built each block that left it out. It never holds private keys, signed transactions or RPC API keys, but it does show the plan and every wallet address, so share it privately.
+If that does not land either, add `--debug-file debug.ndjson` to `simulate` or `run` and send the file to whoever is helping you. It records every relay and MEV Blocker response, the nonces and fees of each bundle, and who built each block that left it out. It leaves out private keys, signed transactions, your RPC URL and your home folder path. It does show the plan (including labels), every wallet address and balance, and your OS and Python versions, so share it privately.
 
 ### Accounts
 

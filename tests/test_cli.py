@@ -529,3 +529,30 @@ def test_debug_file_is_never_overwritten(dispatch, tmp_path):
 
     assert path.read_text() == "earlier run"
     assert dispatch == {}
+
+
+def test_debug_file_hides_keys_rpc_host_and_home_when_a_run_crashes(
+    dispatch, monkeypatch, tmp_path
+):
+    path = tmp_path / "debug.ndjson"
+    monkeypatch.setattr(cli, "read_accounts", lambda plan: (COMPROMISED, GAS))
+    leaks = [
+        bytes(COMPROMISED.key).hex(),
+        bytes(GAS.key).hex(),
+        "secret-key.rpc.example",
+        str(Path.home()),
+    ]
+
+    def crash(*args, **kwargs):
+        raise RuntimeError(" ".join(leaks))
+
+    monkeypatch.setattr(cli.engine, "run", crash)
+
+    main(
+        ["run", str(EXAMPLE), "--rpc", "https://secret-key.rpc.example/v2"]
+        + ["--debug-file", str(path)]
+    )
+
+    text = path.read_text()
+    assert "traceback" in text
+    assert [leak for leak in leaks if leak in text] == []

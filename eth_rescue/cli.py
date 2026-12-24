@@ -7,6 +7,7 @@ import sys
 import textwrap
 import traceback
 import warnings
+from contextlib import suppress
 from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from importlib.metadata import PackageNotFoundError, version
@@ -280,6 +281,9 @@ def _context(
     w3 = connect(network, Account.create(), rpc=args.rpc or None, trace=trace)
     reporter.message("info", f"Connected to {network['label']}.")
     compromised, gas = read_accounts(plan)
+    if log is not None:
+        for account in (compromised, gas):
+            log.hide(bytes(account.key).hex(), "private-key")
     return plan, RescueContext(
         w3=w3,
         compromised=compromised,
@@ -320,6 +324,10 @@ def _rescue(args: argparse.Namespace) -> int:
         return ExitCode.INVALID
     with file:
         log = DebugLog(file)
+        log.hide(str(Path.home()), "home")
+        if args.rpc:  # some providers put the API key in the hostname
+            with suppress(ValueError):  # a malformed URL is reported later
+                log.hide(urlsplit(args.rpc).hostname, "rpc-host")
         log.record(
             "start",
             version=_version(),
@@ -327,7 +335,7 @@ def _rescue(args: argparse.Namespace) -> int:
             platform=platform.platform(),
             command=args.command,
             submit_via=args.submit_via,
-            rpc=args.rpc or "default",
+            rpc="custom" if args.rpc else "default",
             gas_multiplier=args.gas_multiplier,
             funding_timeout=args.funding_timeout,
         )

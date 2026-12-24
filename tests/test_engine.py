@@ -13,6 +13,7 @@ from eth_rescue import engine, templates
 from eth_rescue.bundle import BUNDLE_BLOCK_RANGE, BundleLimitError
 from eth_rescue.contract import ACTION_RESULT_TOPIC
 from eth_rescue.engine import ExitCode, Inclusion, RescueContext
+from eth_rescue.relay import RateLimited, RelayRPCError, RelayTimeout
 from eth_rescue.types import ActionOutcome, BundleTransaction, PreparedBundle
 
 COMPROMISED = Account.from_key(b"\x01" * 32)
@@ -1757,3 +1758,164 @@ def test_describe_warns_about_a_typo_sized_priority_fee(
     engine.simulate(ctx, [_custom()])
 
     assert any("priority_fee_gwei" in m for m in reporter.messages("warning"))
+
+
+# ---------------------------------------------------------------------------
+# private RPC submission and debug tracing
+# ---------------------------------------------------------------------------
+class PrivateRelay:
+    """Accepts one raw transaction and lands it in block `lands_at`."""
+
+    label = "Private"
+
+    def __init__(self, chain, lands_at=None, error=None):
+        self.chain = chain
+        self.lands_at = lands_at
+        self.error = error
+        self.sent = []
+
+    def send_transaction(self, signed_transaction):
+        self.sent.append(signed_transaction)
+        if self.error is not None:
+            raise self.error
+        return "0xhash"
+
+    def on_block(self, block):
+        if self.sent and block == self.lands_at:
+            entries = [{"signed_transaction": self.sent[0]}]
+            self.chain.include(entries, block, [(1, action_logs(True))])
+
+
+def _private_ctx(reporter, chain, private, **overrides):
+    relay = Relay(chain)
+    chain.relay = private
+    return relay, _ctx(reporter, chain, relay, private_rpc=private, **overrides)
+
+
+def test_private_rescue_is_sent_once_and_watched_past_a_bundle_window(
+    reporter, chain, monkeypatch, offline
+):
+    _use_7702(monkeypatch, chain)
+    private = PrivateRelay(chain, lands_at=108)
+    relay, ctx = _private_ctx(reporter, chain, private)
+
+    code = engine.run(ctx, [_custom()], confirm=lambda: True, legacy_fallback=False)
+
+    assert code is ExitCode.OK
+    assert len(private.sent) == 1
+    assert relay.simulated and relay.sent == []
+
+
+def test_private_rescue_stops_watching_when_its_request_expires(reporter, chain):
+    private = PrivateRelay(chain)
+    _relay, ctx = _private_ctx(reporter, chain, private, max_blocks=500)
+
+    result = engine.send_with_retry(ctx, PREPARED, preparer_7702(chain))
+
+    assert result is ExitCode.NOT_INCLUDED
+    assert len(private.sent) == 1
+    assert "Not included after 50 blocks" in reporter.messages("error")[-1]
+
+
+def test_private_rejection_stops_without_waiting_for_every_block(reporter, chain):
+    private = PrivateRelay(chain, error=RelayRPCError(-32000, "type not supported"))
+    _relay, ctx = _private_ctx(reporter, chain, private, max_blocks=25)
+
+    result = engine.send_with_retry(ctx, PREPARED, preparer_7702(chain))
+
+    assert result is ExitCode.NOT_INCLUDED
+    assert "rejected the transaction: type not supported" in reporter.messages("error")[-1]  # fmt: skip
+    assert chain.block_number < 110
+
+
+def test_private_rate_limit_is_retried(reporter, chain):
+    private = PrivateRelay(chain, lands_at=105, error=RateLimited(-32000, "slow down"))
+    _relay, ctx = _private_ctx(reporter, chain, private)
+    send = private.send_transaction
+
+    def recover(signed_transaction):
+        if len(private.sent) == 2:
+            private.error = None
+        return send(signed_transaction)
+
+    private.send_transaction = recover
+
+    result = engine.send_with_retry(ctx, PREPARED, preparer_7702(chain))
+
+    assert isinstance(result, Inclusion)
+    assert len(private.sent) == 3 and len(set(private.sent)) == 1
+
+
+def test_private_send_timeout_is_still_monitored(reporter, chain):
+    private = PrivateRelay(chain, lands_at=103, error=RelayTimeout("timed out"))
+    _relay, ctx = _private_ctx(reporter, chain, private)
+
+    result = engine.send_with_retry(ctx, PREPARED, preparer_7702(chain))
+
+    assert isinstance(result, Inclusion)
+
+
+def test_private_rpc_never_receives_a_multi_transaction_bundle(reporter, chain):
+    private = PrivateRelay(chain)
+    _relay, ctx = _private_ctx(reporter, chain, private)
+
+    engine.send_with_retry(ctx, PREPARED, preparer_legacy(chain))
+
+    assert private.sent == []
+
+
+def test_private_run_refuses_several_batches_before_funding(
+    reporter, chain, monkeypatch, offline
+):
+    monkeypatch.setattr(
+        engine,
+        "prepare_7702_bundle",
+        lambda *args, **kwargs: preparer_legacy(chain)(*args),
+    )
+    private = PrivateRelay(chain)
+    _relay, ctx = _private_ctx(reporter, chain, private)
+
+    code = engine.run(ctx, [_custom()], confirm=lambda: True, legacy_fallback=False)
+
+    assert code is ExitCode.SIMULATION_FAILED
+    assert private.sent == [] and reporter.named("funding") == []
+    assert "Split the plan" in reporter.messages("error")[0]
+
+
+def test_trace_records_each_bundle_and_missed_block(reporter, chain):
+    relay = Relay(chain, land=lambda entries, block: block == 103)
+    header = {
+        "extraData": HexBytes(b"Titan"),
+        "miner": TARGET,
+        "baseFeePerGas": 1,
+        "gasUsed": 2,
+        "gasLimit": 3,
+    }
+    get_block = chain.get_block
+    chain.get_block = lambda *args, **kwargs: get_block(*args, **kwargs) | header
+    traced = []
+    ctx = _ctx(
+        reporter,
+        chain,
+        relay,
+        trace=lambda event, **fields: traced.append((event, fields)),
+    )
+
+    engine.send_with_retry(ctx, PREPARED, preparer_7702(chain))
+
+    assert [event for event, _fields in traced] == [
+        "prepared",
+        "missed_block",
+        "missed_block",
+    ]
+    assert traced[1][1]["builder"] == "Titan"
+
+
+def test_trace_errors_never_stop_the_rescue(reporter, chain):
+    relay = Relay(chain, land=lambda entries, block: block == 103)
+    ctx = _ctx(reporter, chain, relay, trace=lambda event, **fields: None)
+
+    # The fake chain's blocks have no builder fields, so every lookup fails.
+    result = engine.send_with_retry(ctx, PREPARED, preparer_7702(chain))
+
+    assert isinstance(result, Inclusion)

@@ -15,6 +15,7 @@ from eth_rescue.bundle import (
     destination_receive_gas,
 )
 from eth_rescue.engine import ExitCode
+from eth_rescue.relay import PrivateRPC
 
 pytestmark = pytest.mark.integration
 
@@ -99,6 +100,25 @@ def test_run_rescues_asset_matrix_and_sweeps_all_eth(
     expected_code = DELEGATION_PREFIX + to_canonical_address(rescue_contract.address)
     assert bytes(anvil_w3.eth.get_code(compromised.address)) == expected_code
     assert anvil_w3.eth.get_transaction_count(gas.address) == gas_nonce + 1
+
+
+def test_private_rpc_lands_the_rescue_without_a_bundle(
+    anvil_w3, rescue_accounts, asset_contracts, relay, make_ctx, reporter
+):
+    compromised, gas, destination = rescue_accounts
+    private_rpc = PrivateRPC("Anvil", anvil_w3.provider.endpoint_uri)
+
+    result = engine.run(
+        make_ctx(compromised, gas, destination, private_rpc=private_rpc),
+        _asset_matrix(asset_contracts, compromised, destination),
+        confirm=_confirm,
+        legacy_fallback=False,
+    )
+
+    assert result == ExitCode.OK
+    assert _statuses(reporter) == ["rescued"] * 4
+    assert relay.sent == []
+    assert anvil_w3.eth.get_balance(compromised.address) == 0
 
 
 def test_continuation_batches_are_estimated_with_delegation_override(

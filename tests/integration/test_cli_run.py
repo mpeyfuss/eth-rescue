@@ -4,6 +4,7 @@ import pytest
 
 from eth_rescue import cli
 from eth_rescue.contract import runtime_codehash
+from eth_rescue.bundle import BUNDLE_BLOCK_RANGE
 from eth_rescue.engine import ExitCode, RescueContext
 from eth_rescue.networks import connect
 
@@ -22,8 +23,8 @@ def anvil_network(anvil_w3, rescue_contract, relay, monkeypatch):
     }
     monkeypatch.setitem(cli.NETWORKS, "mainnet", network)
 
-    def connect_to_anvil(network, auth, rpc=None):
-        w3 = connect(network, auth, rpc=rpc)
+    def connect_to_anvil(network, auth, rpc=None, trace=None):
+        w3 = connect(network, auth, rpc=rpc, trace=trace)
         w3.relay = relay
         return w3
 
@@ -103,6 +104,36 @@ def test_cli_run_yes_rescues_everything(
     assert events[-1]["text"] == "Rescue complete."
     assert asset_contracts["erc721"].functions.ownerOf(1).call() == destination.address
     assert asset_contracts["ownable"].functions.owner().call() == destination.address
+
+
+def test_cli_debug_file_holds_no_keys_or_signed_transactions(
+    anvil_network,
+    rescue_accounts,
+    asset_contracts,
+    relay,
+    monkeypatch,
+    tmp_path,
+):
+    compromised, gas, destination = rescue_accounts
+    _type_keys(monkeypatch, compromised, gas)
+    plan = _plan(tmp_path, compromised, gas, destination, asset_contracts)
+    path = tmp_path / "debug.ndjson"
+    relay.lands = lambda bundle, block: len(relay.sent) > BUNDLE_BLOCK_RANGE
+
+    code = cli.main(
+        ["run", str(plan), "--yes", "--rpc", anvil_network, "--debug-file", str(path)]
+    )
+
+    text = path.read_text()
+    events = [json.loads(line) for line in text.splitlines()]
+    assert code == ExitCode.OK
+    missed = [event for event in events if event["event"] == "missed_block"]
+    assert missed and all("builder" in event for event in missed)
+    for account in (compromised, gas):
+        assert bytes(account.key).hex() not in text
+    for bundle, _target in relay.sent:
+        for entry in bundle:
+            assert bytes(entry["signed_transaction"]).hex() not in text
 
 
 def test_cli_simulate_sends_nothing(

@@ -9,6 +9,8 @@ from web3 import Web3
 
 from eth_rescue.relay import (
     MAX_ERROR_LENGTH,
+    PrivateRPC,
+    RateLimited,
     RelayClient,
     RelayError,
     RelayRPCError,
@@ -273,3 +275,58 @@ def test_request_rejects_response_without_result(monkeypatch):
 
     with pytest.raises(RelayError, match="did not include a result"):
         client._request("eth_test", [{}])
+
+
+def test_private_rpc_sends_the_raw_transaction_once(monkeypatch):
+    requests = []
+    monkeypatch.setattr(
+        "eth_rescue.relay.requests.post",
+        lambda url, **kwargs: requests.append((url, kwargs))
+        or Response({"jsonrpc": "2.0", "id": 1, "result": "0xhash"}),
+    )
+
+    result = PrivateRPC("Private", "https://private.example").send_transaction(
+        HexBytes("0x1234")
+    )
+
+    [(url, request)] = requests
+    body = json.loads(request["data"])
+    assert result == "0xhash"
+    assert url == "https://private.example"
+    assert (body["method"], body["params"]) == ("eth_sendRawTransaction", ["0x1234"])
+
+
+def test_requests_are_traced_with_their_outcome(monkeypatch):
+    responses = [
+        Response({"jsonrpc": "2.0", "id": 1, "result": "0xhash"}),
+        Response({"jsonrpc": "2.0", "id": 1, "error": {"code": 1, "message": "no"}}),
+    ]
+    monkeypatch.setattr(
+        "eth_rescue.relay.requests.post", lambda *args, **kwargs: responses.pop(0)
+    )
+    traced = []
+    rpc = PrivateRPC(
+        "Private",
+        "https://private.example",
+        trace=lambda event, **fields: traced.append(fields),
+    )
+
+    rpc.send_transaction(HexBytes("0x1234"))
+    with pytest.raises(RelayRPCError):
+        rpc.send_transaction(HexBytes("0x1234"))
+
+    assert traced[0]["result"] == "0xhash"
+    assert traced[1]["error"] == "RelayRPCError: no"
+
+
+def test_private_rpc_recognises_mev_blockers_rate_limit(monkeypatch):
+    error = {"code": -32000, "message": "Request rate limited"}
+    monkeypatch.setattr(
+        "eth_rescue.relay.requests.post",
+        lambda *args, **kwargs: Response({"jsonrpc": "2.0", "id": 1, "error": error}),
+    )
+
+    with pytest.raises(RateLimited):
+        PrivateRPC("Private", "https://private.example").send_transaction(
+            HexBytes("0x1234")
+        )

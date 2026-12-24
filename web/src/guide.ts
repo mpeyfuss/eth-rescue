@@ -2,7 +2,7 @@ export type Os = "macos" | "linux" | "windows";
 
 // Pinned to the release that reads these plans, so neither a cached older
 // eth-rescue nor a future incompatible one is used.
-export const CLI_VERSION = "1.0.0";
+export const CLI_VERSION = "1.1.0";
 export const CLI = `uvx eth-rescue@${CLI_VERSION}`;
 export const RUN_STEPS =
   "asks for both private keys in a hidden prompt (nothing appears on screen as you type or paste, so paste once and press Enter), shows what the plan will do, waits until the gas wallet holds enough ETH (it tells you how much), simulates the rescue, and asks once before sending. If any action fails in the bundle, it automatically retries it as a direct transaction without asking again.";

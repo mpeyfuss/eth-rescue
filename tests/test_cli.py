@@ -464,3 +464,68 @@ def test_network_error_while_connecting_is_clean(monkeypatch, capsys):
     [event] = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert event["text"].startswith("Could not reach the network")
     assert "SECRET" not in event["text"]
+
+
+# ---------------------------------------------------------------------------
+# --submit-via and --debug-file
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def plan_file(tmp_path):
+    def write(**options):
+        path = tmp_path / "plan.json"
+        path.write_text(_plan(options=options).model_dump_json())
+        return str(path)
+
+    return write
+
+
+def test_run_submits_through_flashbots_by_default(dispatch):
+    assert main(["run", str(EXAMPLE)]) == ExitCode.OK
+
+    assert dispatch["run"][0].private_rpc is None
+
+
+def test_run_submit_via_mevblocker_uses_the_full_privacy_endpoint(dispatch, plan_file):
+    path = plan_file(legacy_fallback=False)
+
+    assert main(["run", path, "--submit-via", "mevblocker"]) == ExitCode.OK
+
+    private_rpc = dispatch["run"][0].private_rpc
+    assert private_rpc.endpoint_uri == "https://rpc.mevblocker.io/fullprivacy"
+
+
+def test_submit_via_mevblocker_refuses_the_fallback_before_asking_for_keys(
+    monkeypatch, plan_file, capsys
+):
+    monkeypatch.setattr(cli, "connect", lambda *a, **k: pytest.fail("connected"))
+    monkeypatch.setattr(cli, "read_accounts", lambda plan: pytest.fail("read keys"))
+    path = plan_file(legacy_fallback=True)
+
+    code = main(["run", path, "--submit-via", "mevblocker", "--json"])
+
+    assert code == ExitCode.INVALID
+    assert "options.legacy_fallback" in capsys.readouterr().out
+
+
+def test_debug_file_records_the_run_privately(dispatch, tmp_path):
+    path = tmp_path / "debug.ndjson"
+    rpc = "https://rpc.example/v2/secret-key"
+
+    code = main(["run", str(EXAMPLE), "--rpc", rpc, "--debug-file", str(path)])
+
+    assert code == ExitCode.OK
+    assert path.stat().st_mode & 0o777 == 0o600
+    text = path.read_text()
+    assert "secret-key" not in text
+    events = [json.loads(line)["event"] for line in text.splitlines()]
+    assert events == ["start", "plan_file", "message", "exit"]
+
+
+def test_debug_file_is_never_overwritten(dispatch, tmp_path):
+    path = tmp_path / "debug.ndjson"
+    path.write_text("earlier run")
+
+    assert main(["run", str(EXAMPLE), "--debug-file", str(path)]) == ExitCode.INVALID
+
+    assert path.read_text() == "earlier run"
+    assert dispatch == {}

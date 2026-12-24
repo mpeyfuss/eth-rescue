@@ -22,15 +22,31 @@ You build a rescue plan (`plan.json`) in the web plan builder, or by hand, and t
 Run a pinned release so a cached older eth-rescue, with a different plan format, is never used:
 
 ```sh
-uvx eth-rescue@1.0.0 --help
-uvx eth-rescue@1.0.0 gas-wallet new          # optional: a fresh wallet to pay fees (--out FILE saves the key to a private file)
-uvx eth-rescue@1.0.0 validate plan.json      # schema + calldata check, offline, no keys
-uvx eth-rescue@1.0.0 simulate plan.json      # build and simulate phase 1, never sends
-uvx eth-rescue@1.0.0 run plan.json           # the rescue
-uvx eth-rescue@1.0.0 schema                  # print the plan JSON Schema
+uvx eth-rescue@1.1.0 --help
+uvx eth-rescue@1.1.0 gas-wallet new          # optional: a fresh wallet to pay fees (--out FILE saves the key to a private file)
+uvx eth-rescue@1.1.0 validate plan.json      # schema + calldata check, offline, no keys
+uvx eth-rescue@1.1.0 simulate plan.json      # build and simulate phase 1, never sends
+uvx eth-rescue@1.1.0 run plan.json           # the rescue
+uvx eth-rescue@1.1.0 schema                  # print the plan JSON Schema
 ```
 
 Each command's `--help` lists its flags and exit codes. `--json` prints NDJSON events on stdout; warnings and errors go to stderr. To use your own RPC, set `ETH_RESCUE_RPC_URL` rather than passing `--rpc`, so an API key in the URL stays out of your shell history (printed errors never show URL paths).
+
+### When bundles never land
+
+If `run` simulates cleanly but ends with "Not included", builders may not be picking up the bundle. First check on a block explorer that the gas wallet sent nothing, then send the rescue through [MEV Blocker](https://docs.mevblocker.io/) instead:
+
+```sh
+uvx eth-rescue@1.1.0 run plan.json --submit-via mevblocker
+```
+
+It still simulates on the Flashbots relay and asks before sending. It then sends one private transaction, once, to MEV Blocker's `/fullprivacy` endpoint and watches for `options.max_blocks` blocks (at most 50, when the signed request expires). The differences from a bundle:
+
+- `options.legacy_fallback` must be `false`, and the rescue must fit in one transaction. The fallback sends ETH to the compromised wallet, which is only safe inside a bundle.
+- You trust MEV Blocker to keep the transaction private. Anyone who sees it early can race it, though they cannot change where the assets go.
+- A transaction that lands but reverts still costs gas.
+
+If that does not land either, add `--debug-file debug.ndjson` to `simulate` or `run` and send the file to whoever is helping you. It records every relay and MEV Blocker response, the nonces and fees of each bundle, and who built each block that left it out. It never holds private keys, signed transactions or RPC API keys, but it does show the plan and every wallet address, so share it privately.
 
 ### Accounts
 
@@ -45,7 +61,7 @@ Each command's `--help` lists its flags and exit codes. `--json` prints NDJSON e
 3. Waits until the gas wallet holds enough ETH, printing the amount. The amount covers base fees rising every block of a five-block window.
 4. **Phase 1, EIP-7702.** One or more transactions from the gas wallet delegate the compromised wallet to the EthRescue singleton and run every action as that wallet. An EIP-712 request signed by the compromised wallet binds the gas wallet, the destination wallet, a deadline and the exact action list. Each action reports its own result, so one failing action never blocks the others. The remaining ETH is swept to the destination wallet in the same transaction.
 5. Simulates the exact signed bundle on the relay, then asks once before sending.
-6. Submits for five blocks at a time, rebuilding with fresh nonces and fees between windows, until included or `options.max_blocks` blocks have been submitted. Before each rebuild it checks whether an earlier bundle landed. If the gas wallet's nonce moved and no bundle is visible, it stops instead of resubmitting.
+6. Submits for five blocks at a time, rebuilding with fresh nonces and fees between windows, until included or `options.max_blocks` blocks have been submitted. Before each rebuild it checks whether an earlier bundle landed. If the gas wallet's nonce moved and no bundle is visible, it stops instead of resubmitting. `--submit-via mevblocker` sends once instead (see [When bundles never land](#when-bundles-never-land)).
 7. Checks each action at the inclusion block: the destination wallet's ERC-20/ERC-1155 balance went up by the amount, or the destination wallet now owns the NFT or the contract.
 8. **Phase 2, legacy fallback** (`options.legacy_fallback`, default on). Actions that failed or never ran are retried as direct transactions from the compromised wallet: clear the delegation, fund the wallet, send each action, sweep the ETH. It runs without asking again. An action that reverts in simulation, in any window, is left out so it cannot block the rest. Unverified and partial actions are never retried. The sweep is signed before the gas used is known, so unused gas money stays in the compromised wallet; the CLI prints the most that can be left behind.
 9. Prints the outcome table, the ETH left in the compromised wallet, and its delegation.

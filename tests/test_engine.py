@@ -1757,7 +1757,7 @@ def test_describe_warns_about_a_typo_sized_priority_fee(
 
     engine.simulate(ctx, [_custom()])
 
-    assert any("priority_fee_gwei" in m for m in reporter.messages("warning"))
+    assert any("priority fee for a typo" in m for m in reporter.messages("warning"))
 
 
 # ---------------------------------------------------------------------------

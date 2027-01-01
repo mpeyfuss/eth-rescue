@@ -83,7 +83,7 @@ class ExitCode(IntEnum):
 
 @dataclass
 class RunProgress:
-    """What the CLI needs to describe an interrupted or crashed run."""
+    """What a front end needs to describe an interrupted or crashed run."""
 
     sent: bool = False
 
@@ -1013,7 +1013,7 @@ def _preflight(
         if ctx.w3.eth.get_code(ctx.gas.address):
             raise ValueError(
                 "The gas wallet has code (a smart account or EIP-7702 delegation). "
-                "Use a fresh wallet from `eth-rescue gas-wallet new`."
+                "Create a new gas wallet and use that instead."
             )
     except ValueError as e:
         ctx.reporter.message("error", str(e))
@@ -1029,7 +1029,7 @@ def _preflight(
             "warning",
             "The legacy fallback fits at most "
             f"{MAX_LEGACY_ACTIONS} actions in one bundle; if more fail, "
-            "it stops and you can rerun with a smaller plan.",
+            "it stops and you can run a smaller plan.",
         )
     return True
 
@@ -1059,7 +1059,7 @@ def _describe(
             "warning",
             f"The plan adds {ctx.extra_priority_fee_gwei} gwei of priority fee to "
             "every gas unit, and the gas wallet must cover it. Check "
-            "options.priority_fee_gwei for a typo before funding.",
+            "the plan's priority fee for a typo before funding.",
         )
     for index, data in enumerate(rescue_data):
         if data.get("custom"):
@@ -1152,7 +1152,7 @@ def _single_transaction(preparer: BundlePreparer) -> BundlePreparer:
             raise BundleLimitError(
                 f"The rescue needs {len(bundle.transactions)} transactions, which "
                 "only a Flashbots bundle keeps together. Split the plan into "
-                "smaller plans, or run it without --submit-via."
+                "smaller plans, or send it through Flashbots."
             )
         return bundle
 
@@ -1184,8 +1184,8 @@ def simulate(
     failing = [index for index, result in enumerate(predicted) if result is False]
     if failing:
         retry_note = (
-            " `run` would retry them in the legacy fallback, which this command "
-            "does not simulate."
+            " A real run would retry them in the legacy fallback, which is not "
+            "simulated."
             if legacy_fallback
             else ""
         )

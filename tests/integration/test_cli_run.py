@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from eth_rescue import cli
+from eth_rescue import cli, session
 from eth_rescue.contract import runtime_codehash
 from eth_rescue.bundle import BUNDLE_BLOCK_RANGE
 from eth_rescue.engine import ExitCode, RescueContext
@@ -16,27 +16,29 @@ def anvil_network(anvil_w3, rescue_contract, relay, monkeypatch):
     """Point the CLI's mainnet entry at Anvil: its chain, its EthRescue and the
     block-building relay double. Blocks advance only when the engine sleeps."""
     code = bytes(anvil_w3.eth.get_code(rescue_contract.address))
-    network = cli.NETWORKS["mainnet"] | {
+    network = session.NETWORKS["mainnet"] | {
         "eth_rescue": rescue_contract.address,
         "eth_rescue_codehash": runtime_codehash(code),
         "chain_id": anvil_w3.eth.chain_id,
     }
-    monkeypatch.setitem(cli.NETWORKS, "mainnet", network)
+    monkeypatch.setitem(session.NETWORKS, "mainnet", network)
 
     def connect_to_anvil(network, auth, rpc=None, trace=None):
         w3 = connect(network, auth, rpc=rpc, trace=trace)
         w3.relay = relay
         return w3
 
-    monkeypatch.setattr(cli, "connect", connect_to_anvil)
+    monkeypatch.setattr(session, "connect", connect_to_anvil)
     monkeypatch.setattr(
-        cli,
+        session,
         "RescueContext",
         lambda **fields: RescueContext(
-            **fields,
-            sleep=lambda seconds: relay.mine_block(),
-            poll_interval=0,
-            head_poll_interval=0,
+            **fields
+            | {
+                "sleep": lambda seconds: relay.mine_block(),
+                "poll_interval": 0,
+                "head_poll_interval": 0,
+            }
         ),
     )
     return anvil_w3.provider.endpoint_uri

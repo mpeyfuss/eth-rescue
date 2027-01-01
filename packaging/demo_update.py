@@ -79,7 +79,7 @@ def _install(package: Path, folder: Path) -> Path:
     folder.mkdir()
     if sys.platform == "darwin":
         mount = folder / "mount"
-        run("hdiutil", "attach", "-quiet", package, "-nobrowse", "-readonly",
+        run("hdiutil", "attach", package, "-nobrowse", "-readonly",
             "-mountpoint", mount)  # fmt: skip
         try:
             run("ditto", mount / f"{NAME}.app", folder / f"{NAME}.app")

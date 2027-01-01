@@ -1,4 +1,4 @@
-import { Check, Globe, ShieldCheck, SquareTerminal, X } from "lucide-react";
+import { Check, Globe, Monitor, ShieldCheck, X } from "lucide-react";
 import { useState } from "react";
 import { Dialog } from "./Dialog";
 
@@ -99,7 +99,7 @@ export function HowItWorksVisual({ compact = false }: { compact?: boolean }) {
       <div className="trust-boundary">
         <div className="edu-subhead">
           <h3>Where your keys go</h3>
-          <p className="muted">This website only sees public addresses. Keys are typed into the rescue tool on your computer.</p>
+          <p className="muted">This website only sees public addresses. Keys are typed into ETH Rescue on your computer.</p>
         </div>
         <div className="zone-grid">
           <div className="zone-card">
@@ -120,7 +120,7 @@ export function HowItWorksVisual({ compact = false }: { compact?: boolean }) {
 
           <div className="zone-card">
             <div className="zone-icon" aria-hidden="true">
-              <SquareTerminal size={18} />
+              <Monitor size={18} />
             </div>
             <div className="zone-body">
               <div className="zone-title">
@@ -128,7 +128,7 @@ export function HowItWorksVisual({ compact = false }: { compact?: boolean }) {
                 <span className="zone-pill">Compromised and gas wallet keys</span>
               </div>
               <p>
-                The open-source eth-rescue tool asks for the keys in a hidden prompt, signs on your computer, simulates the
+                The open-source ETH Rescue app or command line asks for the keys, signs on your computer, simulates the
                 rescue, and asks you once before sending.
               </p>
             </div>
@@ -283,8 +283,8 @@ export function DestinationGuide() {
 const RUN_PHASES = [
   {
     num: "1",
-    title: "Hidden key prompt",
-    desc: "Asks for the compromised and gas wallet keys. Nothing shows as you paste. Paste once and press Enter.",
+    title: "Private keys",
+    desc: "Asks for the compromised and gas wallet keys. They stay on your computer.",
   },
   {
     num: "2",
@@ -310,7 +310,7 @@ const RUN_PHASES = [
 
 export function RunTimeline() {
   return (
-    <div className="run-timeline" aria-label="What happens when you run eth-rescue">
+    <div className="run-timeline" aria-label="What happens when you run ETH Rescue">
       <div className="timeline-label">What happens when you run the rescue</div>
       <ol className="timeline-grid">
         {RUN_PHASES.map((phase) => (

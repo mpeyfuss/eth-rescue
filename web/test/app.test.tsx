@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "../src/App";
+import { COMMANDS } from "../src/guide";
 import type { OnchainReader } from "../src/discovery/onchain";
 
 const emptyScan = async () => ({ candidates: [], errors: [], warnings: [] });
@@ -201,11 +202,37 @@ test("custom arguments are never saved in the browser", async () => {
   expect(stored.plan.actions[0].args).toEqual([]);
 });
 
-test("install guide follows the chosen operating system", async () => {
+test("the app download follows the chosen operating system", async () => {
   const user = userEvent.setup();
   render(<App onchain={noopOnchain} scan={emptyScan} />);
   await openEmergency(user);
   await goToStep(user, /Review & run/i);
+  const files = () =>
+    screen.getAllByRole("link", { name: /^Download/ }).map((link) => link.getAttribute("href")!.split("/").at(-1));
+  await user.click(screen.getByRole("button", { name: "Windows" }));
+  expect(files()).toEqual(["eth-rescue-windows-x64.exe"]);
+  await user.click(screen.getByRole("button", { name: "macOS" }));
+  expect(files()).toEqual(["eth-rescue-macos-arm64.dmg", "eth-rescue-macos-x64.dmg"]);
+  expect(screen.queryByText(/uvx/)).toBeNull();
+});
+
+test("choosing the command line is remembered across steps", async () => {
+  const user = userEvent.setup();
+  render(<App onchain={noopOnchain} scan={emptyScan} />);
+  await openEmergency(user);
+  await goToStep(user, /Review & run/i);
+  await user.click(screen.getByRole("button", { name: /^Command line/ }));
+  expect(screen.queryByRole("link", { name: /^Download/ })).toBeNull();
+  await goToStep(user, /Wallets/i);
+  expect(screen.getByText(COMMANDS.gasWallet)).toBeDefined();
+});
+
+test("the command-line guide follows the chosen operating system", async () => {
+  const user = userEvent.setup();
+  render(<App onchain={noopOnchain} scan={emptyScan} />);
+  await openEmergency(user);
+  await goToStep(user, /Review & run/i);
+  await user.click(screen.getByRole("button", { name: /^Command line/ }));
   await user.click(screen.getByRole("button", { name: "Windows" }));
   expect(screen.getByLabelText("Assistant prompt").textContent).toContain("install.ps1");
   await user.click(screen.getByRole("button", { name: "macOS" }));

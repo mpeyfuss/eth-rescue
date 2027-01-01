@@ -1,14 +1,14 @@
 import { useState } from "react";
 import type { Mode } from "../App";
 import type { WalletSnapshot } from "../discovery/onchain";
-import { COMMANDS, detectOs, type Os, PLAN_FILE } from "../guide";
+import { COMMANDS, detectOs, type Os, PLAN_FILE, type Tool } from "../guide";
 import type { ActionType, Network } from "../plan/draft";
 import { formatTokenAmount } from "../plan/format";
 import type { Issue } from "../plan/validate";
 import { CommandLine, CopyButton } from "./Command";
 import type { TokenMeta } from "../discovery/useAssetScan";
 import { RunTimeline } from "./Education";
-import { AiAssistantCard, CliInstallSteps } from "./InstallSection";
+import { AiAssistantCard, InstallSteps, ToolPicker } from "./InstallSection";
 import { AddressBadge, TypeBadge } from "./Visual";
 
 interface Props {
@@ -17,6 +17,8 @@ interface Props {
   issues: Issue[];
   revealed?: boolean;
   mode?: Mode;
+  tool: Tool;
+  setTool: (tool: Tool) => void;
   tokenMeta?: Record<string, TokenMeta>;
   compromisedSnapshot?: WalletSnapshot | "loading";
   onReveal: () => void;
@@ -55,6 +57,8 @@ export function ReviewSection({
   issues,
   revealed = false,
   mode = "emergency",
+  tool,
+  setTool,
   tokenMeta = {},
   compromisedSnapshot,
   onReveal,
@@ -62,7 +66,7 @@ export function ReviewSection({
   onBack,
 }: Props) {
   const [os, setOs] = useState<Os>(() => detectOs(navigator.userAgent));
-  const [cliInstalled, setCliInstalled] = useState(mode === "prepare");
+  const [installed, setInstalled] = useState(mode === "prepare");
 
   const json = `${JSON.stringify(plan, null, 2)}\n`;
   const ready = issues.length === 0;
@@ -126,18 +130,30 @@ export function ReviewSection({
             <h3>Save your plan</h3>
             <p className="muted">
               {PLAN_FILE} holds only public <code>0x…</code> addresses, so it&apos;s safe to keep anywhere. Save a copy
-              you can reach from another computer: a USB drive, a cloud drive, or an email to yourself. Then check it
-              (this never asks for keys):
+              you can reach from another computer: a USB drive, a cloud drive, or an email to yourself. Whenever you
+              acquire new NFTs or deploy new contracts, click <strong>Import plan.json</strong> at the top to re-scan
+              and refresh your backup.
             </p>
-            <CommandLine command={COMMANDS.validate} />
-            <p className="muted">
-              Whenever you acquire new NFTs or deploy new contracts, click <strong>Import plan.json</strong> at the top
-              to re-scan and refresh your backup. On rescue day, open a terminal in the folder containing {PLAN_FILE}{" "}
-              (e.g. <code>cd ~/Downloads</code>) and run:
-            </p>
-            <CommandLine command={COMMANDS.run} />
+            <h3>Check it now, run it on rescue day</h3>
+            <ToolPicker tool={tool} setTool={setTool} />
+            {tool === "app" ? (
+              <p className="muted">
+                Open {PLAN_FILE} in the ETH Rescue app to check it. That never asks for keys. On rescue day, open it
+                again, enter both private keys and click <strong>Start rescue</strong>.
+              </p>
+            ) : (
+              <>
+                <p className="muted">
+                  Open a terminal in the folder containing {PLAN_FILE} (e.g. <code>cd ~/Downloads</code>) and check it.
+                  This never asks for keys:
+                </p>
+                <CommandLine command={COMMANDS.validate} />
+                <p className="muted">On rescue day, run:</p>
+                <CommandLine command={COMMANDS.run} />
+              </>
+            )}
             <RunTimeline />
-            <AiAssistantCard os={os} />
+            {tool === "cli" && <AiAssistantCard os={os} />}
           </>
         ) : (
           <>
@@ -146,32 +162,49 @@ export function ReviewSection({
               <label className="installed-toggle">
                 <input
                   type="checkbox"
-                  checked={cliInstalled}
-                  onChange={(e) => setCliInstalled(e.target.checked)}
+                  checked={installed}
+                  onChange={(e) => setInstalled(e.target.checked)}
                 />
-                <span>I already have eth-rescue installed</span>
+                <span>I already have ETH Rescue installed</span>
               </label>
             </div>
 
-            {!cliInstalled && (
+            {installed ? (
+              <ToolPicker tool={tool} setTool={setTool} />
+            ) : (
               <div className="cli-setup-box">
-                <strong>1. Install eth-rescue</strong>
-                <CliInstallSteps os={os} setOs={setOs} />
+                <strong>1. Install ETH Rescue</strong>
+                <InstallSteps tool={tool} setTool={setTool} os={os} setOs={setOs} />
               </div>
             )}
 
             <div className="cli-run-box">
-              <strong>{cliInstalled ? "Run from your terminal" : "2. Check and run your plan"}</strong>
-              <p className="muted">
-                Open your terminal in the folder where you downloaded {PLAN_FILE} (for example,{" "}
-                <code>cd ~/Downloads</code>):
-              </p>
-              <CommandLine command={COMMANDS.validate} />
-              <CommandLine command={COMMANDS.run} />
+              <strong>{installed ? "Run your plan" : "2. Run your plan"}</strong>
+              {tool === "app" ? (
+                <ol className="steps compact-steps">
+                  <li>
+                    Click <strong>Choose plan.json</strong> in the app and open the plan you downloaded here.
+                  </li>
+                  <li>Enter the private keys of the compromised wallet and the gas wallet.</li>
+                  <li>
+                    Click <strong>Start rescue</strong>. It tests the rescue first, then asks you before it sends
+                    anything.
+                  </li>
+                </ol>
+              ) : (
+                <>
+                  <p className="muted">
+                    Open your terminal in the folder where you downloaded {PLAN_FILE} (for example,{" "}
+                    <code>cd ~/Downloads</code>). Nothing shows as you paste a key, so paste it once and press Enter:
+                  </p>
+                  <CommandLine command={COMMANDS.validate} />
+                  <CommandLine command={COMMANDS.run} />
+                </>
+              )}
             </div>
 
             <RunTimeline />
-            <AiAssistantCard os={os} />
+            {tool === "cli" && <AiAssistantCard os={os} />}
           </>
         )}
       </div>
@@ -235,7 +268,7 @@ function PlanBlueprint({
             {gasWallet ? (
               <AddressBadge address={gasWallet} network={network} link />
             ) : (
-              <span className="muted">Chosen in CLI</span>
+              <span className="muted">Chosen when you run it</span>
             )}
           </div>
         </div>

@@ -150,7 +150,7 @@ async function start(command) {
   const reply = await api.start(command, $("rpc").value, $("submit-via").value);
   $("start-error").textContent = reply.error ?? "";
   if (reply.error) return;
-  run = { command, cursor: 0, sent: false, funded: null };
+  run = { command, cursor: 0, approved: false, funded: null };
   $("log").replaceChildren();
   $("save-note").textContent = "";
   $("status").className = "card status";
@@ -168,8 +168,12 @@ const handlers = {
     run.funded = null;
     log("phase", title);
   },
-  bundle: ({ target_block }) => headline("Testing the rescue…", `Prepared for block ${target_block}.`),
+  bundle: ({ target_block, max_fee_per_gas }) => {
+    run.maxFeeGwei = (Number(max_fee_per_gas) / 1e9).toFixed(2);
+    headline("Testing the rescue…", `Prepared for block ${target_block}.`);
+  },
   funding: (event) => {
+    run.required = event.required;
     $("funding").hidden = event.funded;
     if (event.funded) {
       if (run.funded !== true) log("success", `Gas wallet funded (${event.balance}).`);
@@ -186,7 +190,6 @@ const handlers = {
     if (ok) log("success", `Simulation for block ${target_block} passed.`);
   },
   submitting: ({ first_block, last_block }) => {
-    run.sent = true;
     headline("Sending the rescue…", `Watching blocks ${first_block} to ${last_block}. Keep this app open.`);
     log("info", `Sending for blocks ${first_block} to ${last_block}.`);
   },
@@ -240,6 +243,9 @@ function askToSend() {
     ? " Actions that fail are then retried as direct transactions without asking again."
     : "";
   $("confirm-note").textContent = `${plan.actions.length} action(s), plus any ETH left in the compromised wallet.${retries}`;
+  $("confirm-fees").textContent =
+    `Gas: up to ${run.required} at current fees (at most ${run.maxFeeGwei} gwei per gas unit).` +
+    (plan.legacy_fallback ? " Retries cost extra." : "");
   const custom = plan.actions.flatMap((action, index) => (action.custom ? [`#${index + 1}`] : []));
   $("confirm-custom").hidden = !custom.length;
   $("confirm-custom").textContent = `Custom calls (${custom.join(", ")}) go wherever their own arguments say. Check them in the plan.`;
@@ -248,13 +254,15 @@ function askToSend() {
 
 function answer(send) {
   $("send").disabled = $("decline").disabled = true;
+  run.approved ||= send;
   if (send) headline("Preparing to send…");
   api.answer(send);
 }
 
 function askToQuit() {
-  $("quit-note").textContent = run.sent
-    ? "The rescue was already sent and may still land. If you quit, you won't see the result, and failed actions won't be retried."
+  // The rescue goes on behind this dialog, so after approval it may be sent at any moment.
+  $("quit-note").textContent = run.approved
+    ? "The rescue may already have been sent, and could still land. If you quit, you won't see the result, and failed actions won't be retried. Check the gas wallet on a block explorer before you run it again."
     : "Nothing has been sent yet.";
   if (!$("quit-dialog").open) $("quit-dialog").showModal();
 }

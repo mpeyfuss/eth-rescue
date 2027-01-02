@@ -3,7 +3,9 @@ each call on its own thread, and sends exceptions to the page, so expected
 problems are returned as {"error": ...} and never include a key."""
 
 import os
+import time
 from collections.abc import Callable
+from contextlib import suppress
 from decimal import Decimal
 from pathlib import Path
 from threading import Event, Lock
@@ -13,6 +15,7 @@ from eth_account import Account
 from eth_utils import to_hex
 
 from eth_rescue import ui
+from eth_rescue.desktop.copies import OpenCopies
 from eth_rescue.desktop.run import RescueRun
 from eth_rescue.desktop.update import Updater, UpdateError
 from eth_rescue.engine import HIGH_PRIORITY_FEE_GWEI
@@ -64,6 +67,8 @@ def _summary(plan: Plan) -> Reply:
 def _write_private(path: Path, text: str) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as file:
+        with suppress(OSError):  # some drives have no permissions to set
+            os.fchmod(fd, 0o600)  # an existing file keeps its own otherwise
         file.write(text)
 
 
@@ -73,10 +78,12 @@ class Bridge:
         ask_save_path: Callable[[str], str | None],
         close_window: Callable[[], None],
         updater: Updater | None = None,
+        copies: OpenCopies | None = None,
     ):
         self._ask_save_path = ask_save_path
         self._close_window = close_window
         self._updater = updater
+        self._copies = copies
         self._updating = False
         self._not_installing = Event()
         self._not_installing.set()
@@ -161,6 +168,11 @@ class Bridge:
                 return {"error": "Unknown command."}
             if submit_via not in (FLASHBOTS, *PRIVATE_RPCS):
                 return {"error": "Unknown submission route."}
+            if self._copies is not None and not self._copies.join():
+                return {
+                    "error": "Another ETH Rescue window is installing an update. "
+                    "Close it, or wait for it to finish."
+                }
             options = RescueOptions(rpc=rpc.strip() or None, submit_via=submit_via)
             self._close_requested = False
             self._run = RescueRun(command, self._plan, self._accounts, options)
@@ -207,8 +219,18 @@ class Bridge:
         """Let a cancelled update stop, or finish swapping files, before exiting."""
         self._not_installing.wait(INSTALL_TIMEOUT)
 
+    def _wait_to_join(self) -> bool:
+        """After an update, the copy that installed it takes a moment to close."""
+        deadline = time.monotonic() + INSTALL_TIMEOUT
+        while self._copies is not None and not self._copies.join():
+            if time.monotonic() > deadline:
+                return False
+            time.sleep(0.2)
+        return True
+
     def check_update(self) -> Reply:
-        if self._updater is None:
+        # Checking also deletes what an earlier update left, so never during one.
+        if self._updater is None or not self._wait_to_join():
             return {}
         try:
             update = self._updater.check()
@@ -229,12 +251,23 @@ class Bridge:
                 return BUSY
             if self._updater is None or self._updating:
                 return {"error": "There is no update to install."}
+            try:
+                if self._copies is not None and not self._copies.take_over():
+                    self._copies.join()
+                    return {
+                        "error": "Close every other ETH Rescue window first, then "
+                        "try again. Updating would stop a rescue running there."
+                    }
+            except OSError as e:
+                return {"error": f"Could not start the update: {e.strerror or e}"}
             self._updating = True
             self._not_installing.clear()
         try:
             self._updater.install()
             self._updater.relaunch()
         except (UpdateError, OSError) as e:
+            if self._copies is not None:
+                self._copies.join()
             self._updating = False
             return {"error": ui.plain(e)}
         finally:

@@ -40,8 +40,6 @@ class DesktopReporter(JsonReporter):
     def simulation(
         self, result: SimulationResult, bundle: PreparedBundle, recheck: bool
     ) -> None:
-        # Every bundle is simulated just before it is sent, so a stop that
-        # arrived while the network was busy takes effect before the send.
         self._check_stop()
         self._emit(
             "simulation",
@@ -49,6 +47,12 @@ class DesktopReporter(JsonReporter):
             target_block=bundle.target_block,
             recheck=recheck,
         )
+
+    def submitting(self, first_block: int, last_block: int) -> None:
+        # The engine reports this right before it sends, so a stop that arrived
+        # while the network was busy still prevents the send.
+        self._check_stop()
+        super().submitting(first_block, last_block)
 
     def final_state(self, compromised_balance: int, delegation: str | None) -> None:
         self._emit(
@@ -68,7 +72,7 @@ class RescueRun:
         self.code: ExitCode | None = None
         self.debug = io.StringIO()
         self._plan = plan
-        self._accounts = accounts
+        self._accounts: Accounts | None = accounts
         self._options = options
         self._stop = Event()
         self._answered = Event()
@@ -136,4 +140,5 @@ class RescueRun:
                 "block explorer before running again.",
             )
         finally:
+            self._accounts = None  # the page can look at a finished run for hours
             self.code = code

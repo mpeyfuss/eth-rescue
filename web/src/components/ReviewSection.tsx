@@ -138,8 +138,9 @@ export function ReviewSection({
             <ToolPicker tool={tool} setTool={setTool} />
             {tool === "app" ? (
               <p className="muted">
-                Open {PLAN_FILE} in the ETH Rescue app to check it. That never asks for keys. On rescue day, open it
-                again, enter both private keys and click <strong>Start rescue</strong>.
+                Open {PLAN_FILE} in the ETH Rescue app. If it lists your wallets and actions, the plan is valid and
+                you can close the app. <strong>Don&apos;t enter any private keys now.</strong> On rescue day, open the
+                plan again, enter both keys and click <strong>Start rescue</strong>.
               </p>
             ) : (
               <>

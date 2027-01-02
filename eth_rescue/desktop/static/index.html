@@ -64,6 +64,9 @@
         <form id="keys-form" class="card" autocomplete="off">
           <h2>Private keys</h2>
           <p class="muted">
+            Only checking the plan? It is valid, so you can stop here. Enter keys when you are ready to run it.
+          </p>
+          <p class="muted">
             Keys stay in this app's memory and are never saved or sent. They are forgotten when you close it.
           </p>
           <label for="compromised-key">Compromised wallet private key</label>
@@ -124,6 +127,7 @@
           <p>The simulation passed. Rescued assets and leftover ETH go to:</p>
           <code id="confirm-destination"></code>
           <p id="confirm-custom" class="notice warn" hidden></p>
+          <p id="confirm-fees"></p>
           <p id="confirm-note" class="muted"></p>
           <div class="buttons">
             <button id="decline">Don't send</button>

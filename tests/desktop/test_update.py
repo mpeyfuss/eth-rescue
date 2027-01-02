@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import sys
 from threading import Event, Thread
 
@@ -9,6 +10,7 @@ from Crypto.Signature import eddsa
 
 from eth_rescue.desktop import update
 from eth_rescue.desktop.bridge import Bridge
+from eth_rescue.desktop.copies import OpenCopies
 from eth_rescue.desktop.update import (
     AppImageInstaller,
     Config,
@@ -261,3 +263,46 @@ def test_update_is_refused_while_a_rescue_runs():
     bridge._run = Running()
 
     assert bridge.install_update() == {"error": "A rescue is still running."}
+
+
+def test_update_is_refused_while_another_copy_is_open(tmp_path):
+    updater, closed = SlowUpdater(), Event()
+    updater.release.set()
+    mine, other = (OpenCopies(tmp_path / "lock") for _ in range(2))
+    assert mine.join() and other.join()
+    bridge = Bridge(lambda name: None, closed.set, updater, mine)
+
+    assert "every other" in bridge.install_update()["error"]
+    assert not updater.started.is_set()
+
+    os.close(other._fd)  # as when that copy exits
+    assert bridge.install_update() == {}
+    assert updater.relaunched
+
+
+def test_a_new_copy_checks_for_updates_only_once_the_old_one_closed(tmp_path):
+    class Checks(SlowUpdater):
+        def check(self):
+            self.started.set()
+
+    updater = Checks()
+    mine, old = (OpenCopies(tmp_path / "lock") for _ in range(2))
+    assert old.take_over()
+    bridge = Bridge(lambda name: None, lambda: None, updater, mine)
+    thread = Thread(target=bridge.check_update)
+    thread.start()
+
+    assert not updater.started.wait(0.5)
+    old.join()
+    thread.join(5)
+    assert updater.started.is_set()
+
+
+def test_a_failed_update_lets_other_copies_run_again(tmp_path):
+    updater = SlowUpdater()
+    updater.cancel()
+    mine, other = (OpenCopies(tmp_path / "lock") for _ in range(2))
+    bridge = Bridge(lambda name: None, lambda: None, updater, mine)
+
+    assert "cancelled" in bridge.install_update()["error"]
+    assert other.join()

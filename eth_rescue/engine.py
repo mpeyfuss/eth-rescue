@@ -458,8 +458,9 @@ def _left_out_outcomes(indices: list[int]) -> list[ActionOutcome]:
 def _submit(ctx: RescueContext, bundle: PreparedBundle, block_count: int) -> None:
     """Send the bundle for each target block. A failed send may still have
     reached the relay, so the caller watches anyway."""
-    ctx.progress.sent = True
+    # May raise to stop the run, so nothing counts as sent before it returns.
     ctx.reporter.submitting(bundle.target_block, bundle.target_block + block_count - 1)
+    ctx.progress.sent = True
     for offset in range(block_count):
         target = bundle.target_block + offset
         try:
@@ -496,9 +497,9 @@ def _submit_privately(
 ) -> Stop | None:
     """Send the rescue transaction once. An explicit rejection ends the run; any
     other failure may still have delivered it, so the caller watches anyway."""
-    ctx.progress.sent = True
     ctx.reporter.message("info", f"Sending through {private_rpc.label}, not Flashbots.")
     ctx.reporter.submitting(first_block, first_block + block_count - 1)
+    ctx.progress.sent = True
     try:
         _send_private_transaction(ctx, private_rpc, signed_transaction)
     except RelayRPCError as e:

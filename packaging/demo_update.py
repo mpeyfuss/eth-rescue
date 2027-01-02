@@ -27,6 +27,11 @@ ROOT = Path(__file__).resolve().parent.parent
 SOURCES = ("eth_rescue", "packaging", "pyproject.toml", "uv.lock", "README.md")
 SOURCES += ("LICENSE", ".python-version")
 NEW_VERSION = "99.0.0"
+# From AppId in windows.iss.
+UNINSTALL_KEY = (
+    r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
+    r"\{6F0C7C52-6B0B-4B7E-9C57-0E4B7C1D9A35}_is1"
+)
 CHECK_TIMEOUT = 150
 
 
@@ -95,6 +100,30 @@ def _install(package: Path, folder: Path) -> Path:
     return image
 
 
+def _windows_install_exists() -> bool:
+    if sys.platform != "win32":
+        return False
+    import winreg
+
+    try:
+        winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY).Close()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _uninstall(folder: Path) -> None:
+    """Windows remembers the demo outside its folder, as it would a real install."""
+    if not _windows_install_exists():
+        return
+    run(folder / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
+    deadline = time.monotonic() + 30
+    while _windows_install_exists():
+        if time.monotonic() > deadline:
+            raise SystemExit("The demo is still listed in Windows' installed apps.")
+        time.sleep(0.5)
+
+
 def _is_new(app: Path, new_package: Path) -> bool:
     if sys.platform == "linux":
         return app.read_bytes() == new_package.read_bytes()
@@ -127,6 +156,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
+    if _windows_install_exists():
+        raise SystemExit(
+            "ETH Rescue is installed on this computer, and the demo would replace "
+            "it. Uninstall it first, or run the demo on another computer."
+        )
     with tempfile.TemporaryDirectory(
         prefix="eth-rescue-demo-", ignore_cleanup_errors=True
     ) as name:
@@ -167,6 +201,7 @@ def main() -> None:
             input("Press Enter here when you are done to close it and clean up. ")
         finally:
             _close(folder / "installed")
+            _uninstall(folder / "installed")
 
 
 if __name__ == "__main__":

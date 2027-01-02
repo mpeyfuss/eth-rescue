@@ -1,12 +1,15 @@
+import gc
 import json
+import weakref
 from threading import Event
 
 import pytest
 from eth_account import Account
 from eth_utils import to_hex
 
-from eth_rescue import session
+from eth_rescue import engine, session
 from eth_rescue.desktop.bridge import Bridge
+from eth_rescue.desktop.copies import OpenCopies
 from eth_rescue.engine import ExitCode
 from eth_rescue.types import PreparedBundle
 
@@ -189,6 +192,59 @@ def test_stop_takes_effect_at_the_simulation_before_a_send(ready, monkeypatch):
     assert _finish(ready)["code"] == ExitCode.INTERRUPTED
 
 
+@pytest.mark.parametrize("private", [False, True])
+def test_stop_after_the_last_check_of_the_chain_still_prevents_the_send(
+    ready, monkeypatch, private
+):
+    bundle = PreparedBundle([], 0, 0, 0, 0, 0, 1, 0, 0, 0)
+
+    class Route:
+        label = "MEV Blocker"
+
+        def send_transaction(self, signed):
+            pytest.fail("sent")
+
+    def run(ctx, confirm):
+        ready.stop()
+        if private:
+            engine._submit_privately(ctx, Route(), b"", 1, 5)
+        else:
+            engine._submit(ctx, bundle, 5)
+
+    _engine(monkeypatch, run)
+    ready.start("run", "", "flashbots")
+
+    state = _finish(ready)
+    assert state["code"] == ExitCode.INTERRUPTED
+    assert _texts(state)[-1] == "Nothing was sent."
+
+
+def test_forgotten_keys_are_gone_after_a_run(ready, monkeypatch):
+    _engine(monkeypatch, lambda ctx, confirm: ExitCode.OK)
+    held = [weakref.ref(account) for account in ready._accounts]
+    ready.start("run", "", "flashbots")
+    _finish(ready)
+
+    ready.forget_keys()
+    gc.collect()
+
+    assert [account() for account in held] == [None, None]
+
+
+def test_a_rescue_waits_while_another_copy_installs_an_update(
+    ready, monkeypatch, tmp_path
+):
+    _engine(monkeypatch, lambda ctx, confirm: ExitCode.OK)
+    other = OpenCopies(tmp_path / "lock")
+    ready._copies = OpenCopies(tmp_path / "lock")
+
+    assert other.take_over()
+    assert "update" in ready.start("run", "", "flashbots")["error"]
+
+    other.join()
+    assert ready.start("run", "", "flashbots") == {}
+
+
 def test_close_is_refused_and_announced_only_while_running(ready, monkeypatch, window):
     _engine(monkeypatch, lambda ctx, confirm: ctx.sleep(60))
     assert ready._allow_close()
@@ -215,6 +271,7 @@ def test_debug_log_is_saved_privately_without_keys(
     assert ready.save_debug_log() == {}
 
     path = tmp_path / "log.ndjson"
+    path.touch(0o644)
     window["save_path"] = str(path)
     assert ready.save_debug_log() == {"saved": str(path)}
 

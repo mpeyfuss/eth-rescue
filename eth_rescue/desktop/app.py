@@ -8,6 +8,7 @@ from importlib.resources import files
 import webview
 
 from eth_rescue.desktop.bridge import Bridge
+from eth_rescue.desktop.copies import OpenCopies
 from eth_rescue.desktop.update import create_updater
 from eth_rescue.session import app_version
 
@@ -41,10 +42,14 @@ def _ask_save_path(window: webview.Window, filename: str) -> str | None:
 
 
 def create_window(**options) -> tuple[webview.Window, Bridge]:
+    copies = OpenCopies()
+    # If an update holds the lock, check_update and start try again.
+    copies.join()
     bridge = Bridge(
         ask_save_path=lambda filename: _ask_save_path(window, filename),
         close_window=lambda: window.destroy(),
         updater=create_updater(app_version()),
+        copies=copies,
     )
     window = webview.create_window(
         "ETH Rescue",

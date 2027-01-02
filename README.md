@@ -138,13 +138,13 @@ Keys are held in memory only, until you load another plan, choose "Forget keys" 
 | --- | --- |
 | `make desktop` | Run from source |
 | `make desktop-build` | Build for the OS you are on: the app in `dist/`, and a `.dmg`, Windows installer or AppImage in `dist/release/` |
-| `make desktop-update-demo` | Try an update against a pretend newer version served from your computer |
+| `make desktop-update-demo` | Try an update against a pretend newer version served from your computer. Close ETH Rescue first |
 
 The Windows build needs [Inno Setup 6](https://jrsoftware.org/isinfo.php). The Linux build needs the packages in `packaging/linux-packages.txt`.
 
 ### Updates
 
-An installed app asks GitHub for the latest release's `update.json` when it opens, and offers "Update and restart" when there is a newer version. It never installs on its own, and never during a rescue. It accepts only an `update.json` signed with the update key, which lists each build's SHA-256 and the oldest version still safe to use. Only approved release runs can use that key, so changing the release files is not enough to push code to users.
+An installed app asks GitHub for the latest release's `update.json` when it opens, and offers "Update and restart" when there is a newer version. It never installs on its own, and never during a rescue or while another copy of the app is open. It accepts only an `update.json` signed with the update key, which lists each build's SHA-256 and the oldest version still safe to use. Only approved release runs can use that key, so changing the release files is not enough to push code to users.
 
 ### Releasing
 

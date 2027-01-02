@@ -219,6 +219,27 @@ def test_stop_after_the_last_check_of_the_chain_still_prevents_the_send(
     assert _texts(state)[-1] == "Nothing was sent."
 
 
+def test_stop_during_the_first_send_prevents_the_rest(ready, monkeypatch):
+    bundle = PreparedBundle([], 0, 0, 0, 0, 0, 1, 0, 0, 0)
+    sent = []
+
+    class Chain:
+        relay = property(lambda self: self)
+
+        def send_bundle(self, entries, target_block_number):
+            sent.append(target_block_number)
+            ready.stop()
+
+    monkeypatch.setattr(session, "connect", lambda *a, **k: Chain())
+    _engine(monkeypatch, lambda ctx, confirm: engine._submit(ctx, bundle, 5))
+    ready.start("run", "", "flashbots")
+
+    state = _finish(ready)
+    assert sent == [1]
+    assert state["code"] == ExitCode.INTERRUPTED
+    assert "may still be included" in _texts(state)[-1]
+
+
 def test_forgotten_keys_are_gone_after_a_run(ready, monkeypatch):
     _engine(monkeypatch, lambda ctx, confirm: ExitCode.OK)
     held = [weakref.ref(account) for account in ready._accounts]

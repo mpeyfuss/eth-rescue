@@ -111,6 +111,8 @@ class RescueContext:
     head_poll_interval: float = HEAD_POLL_INTERVAL
     sleep: Callable[[float], None] = time.sleep
     clock: Callable[[], float] = time.monotonic
+    # Called right before every send; raises to stop the run.
+    check_stop: Callable[[], None] = lambda: None
     progress: RunProgress = field(default_factory=RunProgress)
 
     def prepare(
@@ -458,10 +460,11 @@ def _left_out_outcomes(indices: list[int]) -> list[ActionOutcome]:
 def _submit(ctx: RescueContext, bundle: PreparedBundle, block_count: int) -> None:
     """Send the bundle for each target block. A failed send may still have
     reached the relay, so the caller watches anyway."""
-    # May raise to stop the run, so nothing counts as sent before it returns.
+    ctx.check_stop()
     ctx.reporter.submitting(bundle.target_block, bundle.target_block + block_count - 1)
-    ctx.progress.sent = True
     for offset in range(block_count):
+        ctx.check_stop()
+        ctx.progress.sent = True
         target = bundle.target_block + offset
         try:
             ctx.w3.relay.send_bundle(bundle.entries, target_block_number=target)
@@ -497,6 +500,7 @@ def _submit_privately(
 ) -> Stop | None:
     """Send the rescue transaction once. An explicit rejection ends the run; any
     other failure may still have delivered it, so the caller watches anyway."""
+    ctx.check_stop()
     ctx.reporter.message("info", f"Sending through {private_rpc.label}, not Flashbots.")
     ctx.reporter.submitting(first_block, first_block + block_count - 1)
     ctx.progress.sent = True

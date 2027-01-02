@@ -133,10 +133,14 @@ def _is_new(app: Path, new_package: Path) -> bool:
 
 def _close(folder: Path) -> None:
     if sys.platform == "win32":
-        command = ["taskkill", "/F", "/IM", f"{NAME}.exe"]
+        # By path: another build of the app may be open.
+        ours = "$_.Path -and $_.Path.StartsWith($env:DEMO_FOLDER, 'OrdinalIgnoreCase')"
+        command = ["powershell", "-NoProfile", "-Command"]
+        command += [f"Get-Process | Where-Object {{ {ours} }} | Stop-Process -Force"]
     else:
         command = ["pkill", "-f", str(folder)]
-    subprocess.run(command, capture_output=True)
+    env = os.environ | {"DEMO_FOLDER": str(folder) + os.sep}
+    subprocess.run(command, capture_output=True, env=env)
 
 
 def _check(app: Path, new_package: Path) -> None:

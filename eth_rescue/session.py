@@ -47,12 +47,14 @@ class RescueOptions:
 class Frontend:
     """How a user interface shows a rescue and answers its questions.
     `read_accounts` returns the compromised and gas wallets, in that order.
-    KeyboardInterrupt raised from `sleep` or the reporter stops the rescue."""
+    KeyboardInterrupt raised from `sleep`, `check_stop` or the reporter stops the
+    rescue."""
 
     reporter: Reporter
     read_accounts: Callable[[Plan], Accounts]
     confirm: Confirm
     sleep: Callable[[float], None] = time.sleep
+    check_stop: Callable[[], None] = lambda: None
 
 
 def app_version() -> str:
@@ -152,6 +154,7 @@ def _context(
         private_rpc=private_rpc,
         trace=trace,
         sleep=frontend.sleep,
+        check_stop=frontend.check_stop,
     )
 
 

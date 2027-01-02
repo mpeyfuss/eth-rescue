@@ -48,12 +48,6 @@ class DesktopReporter(JsonReporter):
             recheck=recheck,
         )
 
-    def submitting(self, first_block: int, last_block: int) -> None:
-        # The engine reports this right before it sends, so a stop that arrived
-        # while the network was busy still prevents the send.
-        self._check_stop()
-        super().submitting(first_block, last_block)
-
     def final_state(self, compromised_balance: int, delegation: str | None) -> None:
         self._emit(
             "final_state",
@@ -130,6 +124,7 @@ class RescueRun:
                     read_accounts=lambda plan: self._accounts,
                     confirm=self._confirm,
                     sleep=self._sleep,
+                    check_stop=self._check_stop,
                 ),
                 debug=self.debug,
             )

@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import tomllib
 from argparse import Namespace
 from pathlib import Path
 
@@ -77,3 +78,16 @@ def test_sign_refuses_a_safety_floor_newer_than_the_release(
     with pytest.raises(SystemExit, match="newer than 1.9.0"):
         release.sign(Namespace(tag="v1.9.0", builds=builds))
     assert not (builds / "update.json").exists()
+
+
+def test_the_current_version_has_release_notes(release):
+    project = tomllib.loads((SCRIPT.parents[1] / "pyproject.toml").read_text("utf-8"))
+    notes = release.release_notes(f"v{project['project']['version']}")
+
+    assert "eth-rescue-windows-x64.exe" in notes
+    assert "\n## " not in notes
+
+
+def test_a_version_without_notes_is_refused(release):
+    with pytest.raises(SystemExit, match="no notes for v0.0.1"):
+        release.release_notes("v0.0.1")

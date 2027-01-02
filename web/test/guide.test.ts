@@ -1,13 +1,9 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { assistantPrompt, COMMANDS, detectOs, OS_GUIDES, VERSION } from "../src/guide";
+import { assistantPrompt, COMMANDS, detectOs, OS_GUIDES } from "../src/guide";
 
 const repoFile = (path: string) => readFileSync(join(import.meta.dir, "../..", path), "utf8");
-
-test("the site points at the version in pyproject.toml", () => {
-  expect(repoFile("pyproject.toml")).toContain(`\nversion = "${VERSION}"\n`);
-});
 
 test("every released platform has a download", () => {
   const platforms = /^PLATFORMS = \((.+)\)$/m.exec(repoFile("packaging/release.py"))![1].match(/[\w-]+/g)!;

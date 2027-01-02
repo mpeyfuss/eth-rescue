@@ -1,34 +1,66 @@
-name: Publish to PyPI
+name: Release
 
+# Merging a new version in pyproject.toml to main releases it. Everything is built and
+# tested first; then one approval, on the "release" environment, signs the update and
+# publishes to PyPI and GitHub. PyPI trusts this file by name, so don't rename it.
 on:
-  release:
-    types: [published]
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  version:
+    name: Look for a new version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      new: ${{ steps.version.outputs.new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - id: version
+        run: |
+          tag="v$(uv version --short)"
+          existing="$(git ls-remote --tags origin "refs/tags/$tag")"
+          new=$([ -z "$existing" ] && echo true || echo false)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+      - name: Show the release notes to the approver
+        if: steps.version.outputs.new == 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          uv sync --locked
+          uv run --no-sync python packaging/release.py notes "$TAG" >> "$GITHUB_STEP_SUMMARY"
+
   ci:
+    needs: version
+    if: needs.version.outputs.new == 'true'
     uses: ./.github/workflows/ci.yml
 
-  build:
-    name: Build distributions
-    needs: ci
+  apps:
+    needs: version
+    if: needs.version.outputs.new == 'true'
+    uses: ./.github/workflows/desktop.yml
+
+  package:
+    name: Build the Python package
+    needs: version
+    if: needs.version.outputs.new == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Release tag matches the package version
-        env:
-          TAG: ${{ github.event.release.tag_name }}
-        run: |
-          version="$(uv version --short)"
-          if [ "${TAG#v}" != "$version" ]; then
-            echo "::error::Release tag $TAG does not match pyproject version $version"
-            exit 1
-          fi
       - run: uv build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -36,9 +68,48 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  publish:
+  sign:
+    name: Sign the update
+    needs: [version, ci, apps, package]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: eth-rescue-*
+          path: builds
+          merge-multiple: true
+      - run: uv sync --locked
+      - name: Sign update.json
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+          UPDATE_KEY_PASSPHRASE: ${{ secrets.UPDATE_KEY_PASSPHRASE }}
+        run: uv run --no-sync python packaging/release.py sign "$TAG" builds
+      - name: Prepare the release as a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          uv run --no-sync python packaging/release.py notes "$TAG" > notes.md
+          (cd builds && sha256sum eth-rescue-*) > SHA256SUMS
+          # A rerun replaces the draft of the failed attempt, but never a published release.
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+            gh release delete "$TAG" --yes
+          fi
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "$TAG" \
+            --notes-file notes.md builds/eth-rescue-* builds/update.json SHA256SUMS
+
+  pypi:
     name: Upload to PyPI
-    needs: build
+    needs: sign
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -51,3 +122,19 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          skip-existing: true # so a failed run can be rerun
+
+  publish:
+    name: Publish the release
+    needs: [version, pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the draft, which also creates the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: gh release edit "$TAG" --draft=false --latest

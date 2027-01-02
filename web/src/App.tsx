@@ -11,6 +11,7 @@ import { ThemeSwitch } from "./components/ThemeSwitch";
 import { BUILT_IN_KEY, loadUserKey, saveUserKey } from "./discovery/key";
 import type { OnchainReader } from "./discovery/onchain";
 import { type Scan, type TokenMeta, useAssetScan } from "./discovery/useAssetScan";
+import type { Tool } from "./guide";
 import { addressProblem } from "./plan/address";
 import { type Draft, draftReducer, emptyDraft, PlanImportError, staleDiscoveries, toPlan } from "./plan/draft";
 import { importPlan } from "./plan/importPlan";
@@ -97,6 +98,7 @@ export function App({ scan, onchain }: { scan?: Scan; onchain?: OnchainReader } 
   const [draft, dispatch] = useReducer(draftReducer, undefined, loadStoredDraft);
   const [mode, setMode] = useState<Mode | null>(null);
   const [step, setStep] = useState<StepId>("wallets");
+  const [tool, setTool] = useState<Tool>("app");
   const stepperRef = useRef<HTMLElement>(null);
 
   // A new step starts at its top, not wherever the last one was scrolled to.
@@ -340,7 +342,7 @@ export function App({ scan, onchain }: { scan?: Scan; onchain?: OnchainReader } 
         <p>
           <strong>Never enter a private key or seed phrase on this website.</strong>
           <span>
-            It only needs public <code>0x…</code> addresses. The rescue tool asks for keys later, in your own terminal.
+            It only needs public <code>0x…</code> addresses. ETH Rescue asks for keys later, on your own computer.
           </span>
         </p>
       </div>
@@ -370,7 +372,7 @@ export function App({ scan, onchain }: { scan?: Scan; onchain?: OnchainReader } 
                 <ul className="door-points">
                   <li>Find what the wallet holds</li>
                   <li>Choose what to move and where it goes</li>
-                  <li>Download plan.json and run it from your terminal</li>
+                  <li>Download plan.json and run it in the ETH Rescue app</li>
                 </ul>
               </div>
               <span className="door-action">Start a rescue</span>
@@ -380,7 +382,7 @@ export function App({ scan, onchain }: { scan?: Scan; onchain?: OnchainReader } 
                 <span className="door-title">Prepare a break-glass plan</span>
                 <span className="door-desc">Your wallet is safe today. Be ready in case it isn&apos;t.</span>
                 <ul className="door-points">
-                  <li>Install the rescue tool now</li>
+                  <li>Install ETH Rescue now</li>
                   <li>Fund a separate gas wallet with 0.02–0.05 ETH</li>
                   <li>Save plan.json somewhere you can reach from another computer</li>
                 </ul>
@@ -441,12 +443,18 @@ export function App({ scan, onchain }: { scan?: Scan; onchain?: OnchainReader } 
 
           <div className="stack">
             {mode === "prepare" && showStep("prepare") && (
-              <InstallSection mode={mode} onContinue={showAllSteps ? undefined : () => setStep("wallets")} />
+              <InstallSection
+                mode={mode}
+                tool={tool}
+                setTool={setTool}
+                onContinue={showAllSteps ? undefined : () => setStep("wallets")}
+              />
             )}
 
             {showStep("wallets") && (
               <SetupSection
                 mode={mode}
+                tool={tool}
                 draft={draft}
                 dispatch={dispatch}
                 errorFor={errorFor}
@@ -492,6 +500,8 @@ export function App({ scan, onchain }: { scan?: Scan; onchain?: OnchainReader } 
                 issues={issues}
                 revealed={revealed}
                 mode={mode}
+                tool={tool}
+                setTool={setTool}
                 tokenMeta={tokenMeta}
                 compromisedSnapshot={compromisedSnapshot}
                 onReveal={() => setRevealed(true)}
@@ -508,7 +518,7 @@ export function App({ scan, onchain }: { scan?: Scan; onchain?: OnchainReader } 
           <strong>Disclaimer:</strong> ETH Rescue is free,{" "}
           <a href="https://github.com/mpeyfuss/eth-rescue">open-source</a> tooling built with the best intentions and
           provided &ldquo;as is,&rdquo; without warranty of any kind. A rescue is a race against whoever else holds the
-          compromised key and is never guaranteed to succeed. You use this site and the CLI entirely at your own
+          compromised key and is never guaranteed to succeed. You use this site, the app and the command line entirely at your own
           risk. The authors and contributors are not liable for any lost funds, assets, transaction fees, or other
           damages.
         </p>

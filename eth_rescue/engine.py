@@ -83,7 +83,7 @@ class ExitCode(IntEnum):
 
 @dataclass
 class RunProgress:
-    """What the CLI needs to describe an interrupted or crashed run."""
+    """What a front end needs to describe an interrupted or crashed run."""
 
     sent: bool = False
 
@@ -111,6 +111,8 @@ class RescueContext:
     head_poll_interval: float = HEAD_POLL_INTERVAL
     sleep: Callable[[float], None] = time.sleep
     clock: Callable[[], float] = time.monotonic
+    # Called right before every send; raises to stop the run.
+    check_stop: Callable[[], None] = lambda: None
     progress: RunProgress = field(default_factory=RunProgress)
 
     def prepare(
@@ -458,9 +460,11 @@ def _left_out_outcomes(indices: list[int]) -> list[ActionOutcome]:
 def _submit(ctx: RescueContext, bundle: PreparedBundle, block_count: int) -> None:
     """Send the bundle for each target block. A failed send may still have
     reached the relay, so the caller watches anyway."""
-    ctx.progress.sent = True
+    ctx.check_stop()
     ctx.reporter.submitting(bundle.target_block, bundle.target_block + block_count - 1)
     for offset in range(block_count):
+        ctx.check_stop()
+        ctx.progress.sent = True
         target = bundle.target_block + offset
         try:
             ctx.w3.relay.send_bundle(bundle.entries, target_block_number=target)
@@ -496,9 +500,11 @@ def _submit_privately(
 ) -> Stop | None:
     """Send the rescue transaction once. An explicit rejection ends the run; any
     other failure may still have delivered it, so the caller watches anyway."""
-    ctx.progress.sent = True
+    ctx.check_stop()
     ctx.reporter.message("info", f"Sending through {private_rpc.label}, not Flashbots.")
     ctx.reporter.submitting(first_block, first_block + block_count - 1)
+    ctx.check_stop()
+    ctx.progress.sent = True
     try:
         _send_private_transaction(ctx, private_rpc, signed_transaction)
     except RelayRPCError as e:
@@ -1013,7 +1019,7 @@ def _preflight(
         if ctx.w3.eth.get_code(ctx.gas.address):
             raise ValueError(
                 "The gas wallet has code (a smart account or EIP-7702 delegation). "
-                "Use a fresh wallet from `eth-rescue gas-wallet new`."
+                "Create a new gas wallet and use that instead."
             )
     except ValueError as e:
         ctx.reporter.message("error", str(e))
@@ -1029,7 +1035,7 @@ def _preflight(
             "warning",
             "The legacy fallback fits at most "
             f"{MAX_LEGACY_ACTIONS} actions in one bundle; if more fail, "
-            "it stops and you can rerun with a smaller plan.",
+            "it stops and you can run a smaller plan.",
         )
     return True
 
@@ -1059,7 +1065,7 @@ def _describe(
             "warning",
             f"The plan adds {ctx.extra_priority_fee_gwei} gwei of priority fee to "
             "every gas unit, and the gas wallet must cover it. Check "
-            "options.priority_fee_gwei for a typo before funding.",
+            "the plan's priority fee for a typo before funding.",
         )
     for index, data in enumerate(rescue_data):
         if data.get("custom"):
@@ -1152,7 +1158,7 @@ def _single_transaction(preparer: BundlePreparer) -> BundlePreparer:
             raise BundleLimitError(
                 f"The rescue needs {len(bundle.transactions)} transactions, which "
                 "only a Flashbots bundle keeps together. Split the plan into "
-                "smaller plans, or run it without --submit-via."
+                "smaller plans, or send it through Flashbots."
             )
         return bundle
 
@@ -1184,8 +1190,8 @@ def simulate(
     failing = [index for index, result in enumerate(predicted) if result is False]
     if failing:
         retry_note = (
-            " `run` would retry them in the legacy fallback, which this command "
-            "does not simulate."
+            " A real run would retry them in the legacy fallback, which is not "
+            "simulated."
             if legacy_fallback
             else ""
         )

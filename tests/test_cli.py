@@ -7,10 +7,11 @@ import pytest
 from eth_account import Account
 from eth_utils import to_hex
 
-from eth_rescue import cli
-from eth_rescue.cli import CliError, main, read_accounts
+from eth_rescue import cli, session
+from eth_rescue.cli import main, read_accounts
 from eth_rescue.engine import ExitCode
 from eth_rescue.plan import Plan, plan_json_schema
+from eth_rescue.session import SessionError
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "full_plan.json"
 COMPROMISED = Account.create()
@@ -89,7 +90,7 @@ def test_gas_wallet_new_prints_address_and_key(capsys):
 def test_run_rejects_invalid_plan_before_connecting(tmp_path, monkeypatch, capsys):
     path = tmp_path / "plan.json"
     path.write_text("{}")
-    monkeypatch.setattr(cli, "connect", lambda *a, **k: pytest.fail("connected"))
+    monkeypatch.setattr(session, "connect", lambda *a, **k: pytest.fail("connected"))
 
     assert main(["run", str(path), "--json"]) == ExitCode.INVALID
     event = json.loads(capsys.readouterr().out.splitlines()[0])
@@ -98,9 +99,9 @@ def test_run_rejects_invalid_plan_before_connecting(tmp_path, monkeypatch, capsy
 
 
 def test_run_refuses_network_without_eth_rescue_before_connecting(monkeypatch, capsys):
-    monkeypatch.setitem(cli.NETWORKS["mainnet"], "eth_rescue", "0x" + "55" * 20)
-    monkeypatch.setitem(cli.NETWORKS["mainnet"], "eth_rescue_codehash", None)
-    monkeypatch.setattr(cli, "connect", lambda *a, **k: pytest.fail("connected"))
+    monkeypatch.setitem(session.NETWORKS["mainnet"], "eth_rescue", "0x" + "55" * 20)
+    monkeypatch.setitem(session.NETWORKS["mainnet"], "eth_rescue_codehash", None)
+    monkeypatch.setattr(session, "connect", lambda *a, **k: pytest.fail("connected"))
     monkeypatch.setattr(cli, "read_accounts", lambda plan: pytest.fail("read keys"))
 
     assert main(["run", str(EXAMPLE), "--json"]) == ExitCode.INVALID
@@ -119,35 +120,37 @@ def test_read_accounts_returns_matching_keys(keys):
 def test_read_accounts_requires_terminal(monkeypatch):
     monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: False)
 
-    with pytest.raises(CliError, match="hidden prompt"):
+    with pytest.raises(SessionError, match="hidden prompt"):
         read_accounts(_plan())
 
 
 def test_read_accounts_rejects_invalid_key(keys):
     keys.append("not-a-key")
 
-    with pytest.raises(CliError, match="Compromised wallet private key is not valid"):
+    with pytest.raises(
+        SessionError, match="Compromised wallet private key is not valid"
+    ):
         read_accounts(_plan())
 
 
 def test_read_accounts_rejects_key_for_other_compromised(keys):
     keys.append(to_hex(GAS.key))
 
-    with pytest.raises(CliError, match="plan's compromised"):
+    with pytest.raises(SessionError, match="plan's compromised"):
         read_accounts(_plan())
 
 
 def test_read_accounts_rejects_key_for_other_gas_wallet(keys):
     keys.extend([to_hex(COMPROMISED.key), to_hex(Account.create().key)])
 
-    with pytest.raises(CliError, match="plan's gas_wallet"):
+    with pytest.raises(SessionError, match="plan's gas wallet"):
         read_accounts(_plan(gas_wallet=GAS.address))
 
 
 def test_read_accounts_rejects_destination_as_gas_wallet(keys):
     keys.extend([to_hex(COMPROMISED.key), to_hex(DESTINATION.key)])
 
-    with pytest.raises(CliError, match="must differ"):
+    with pytest.raises(SessionError, match="must differ"):
         read_accounts(_plan())
 
 
@@ -179,7 +182,7 @@ def test_hidden_prompt_refuses_to_echo_the_key(monkeypatch):
     monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(cli.getpass, "getpass", echoing)
 
-    with pytest.raises(CliError, match="cannot hide typed input"):
+    with pytest.raises(SessionError, match="cannot hide typed input"):
         read_accounts(_plan())
 
 
@@ -190,7 +193,7 @@ def test_hidden_prompt_eof_is_a_clean_error(monkeypatch):
     monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(cli.getpass, "getpass", eof)
 
-    with pytest.raises(CliError, match="no private key"):
+    with pytest.raises(SessionError, match="no private key"):
         read_accounts(_plan())
 
 
@@ -217,7 +220,7 @@ def test_interrupt_at_key_prompt_says_nothing_was_sent(monkeypatch, capsys):
     def interrupt(plan):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(cli, "connect", lambda *a, **k: object())
+    monkeypatch.setattr(session, "connect", lambda *a, **k: object())
     monkeypatch.setattr(cli, "read_accounts", interrupt)
 
     assert main(["run", str(EXAMPLE), "--json"]) == ExitCode.INTERRUPTED
@@ -226,7 +229,7 @@ def test_interrupt_at_key_prompt_says_nothing_was_sent(monkeypatch, capsys):
 
 
 def test_mainnet_deployment_is_pinned():
-    mainnet = cli.NETWORKS["mainnet"]
+    mainnet = session.NETWORKS["mainnet"]
 
     assert mainnet["eth_rescue"] == "0xdC7eC38149c572a29Ac89813eda47140Ac8cD969"
     assert mainnet["eth_rescue_codehash"] == (
@@ -272,8 +275,8 @@ def test_rpc_defaults_to_environment_variable(monkeypatch):
 
 
 def test_plain_http_rpc_warns(reporter):
-    cli._check_rpc_url("http://rpc.example", reporter)
-    cli._check_rpc_url("http://127.0.0.1:8545", reporter)
+    session.check_rpc_url("http://rpc.example", reporter)
+    session.check_rpc_url("http://127.0.0.1:8545", reporter)
 
     assert len(reporter.messages("warning")) == 1
     assert "plain http" in reporter.messages("warning")[0]
@@ -281,8 +284,8 @@ def test_plain_http_rpc_warns(reporter):
 
 @pytest.mark.parametrize("url", ["rpc.example", "ws://rpc.example", "https://"])
 def test_non_http_rpc_is_rejected(reporter, url):
-    with pytest.raises(CliError, match="http"):
-        cli._check_rpc_url(url, reporter)
+    with pytest.raises(SessionError, match="http"):
+        session.check_rpc_url(url, reporter)
 
 
 # ---------------------------------------------------------------------------
@@ -357,7 +360,7 @@ def dispatch(monkeypatch):
     """Connect and read keys without a network or terminal; record what the
     engine is called with."""
     calls = {}
-    monkeypatch.setattr(cli, "connect", lambda *a, **k: object())
+    monkeypatch.setattr(session, "connect", lambda *a, **k: object())
     monkeypatch.setattr(
         cli, "read_accounts", lambda plan: (Account.create(), Account.create())
     )
@@ -399,7 +402,7 @@ def test_run_passes_options_to_the_engine(dispatch, monkeypatch):
     assert ctx.funding_timeout == 60
     assert ctx.max_blocks == plan.options.max_blocks
     assert ctx.extra_priority_fee_gwei == Decimal(plan.options.priority_fee_gwei)
-    assert ctx.rescue_contract == cli.NETWORKS["mainnet"]["eth_rescue"]
+    assert ctx.rescue_contract == session.NETWORKS["mainnet"]["eth_rescue"]
     assert len(rescue_data) == len(cli.expand(plan))
 
 
@@ -458,7 +461,7 @@ def test_network_error_while_connecting_is_clean(monkeypatch, capsys):
     def connect(*args, **kwargs):
         raise OSError("Max retries exceeded with url: /v2/SECRET")
 
-    monkeypatch.setattr(cli, "connect", connect)
+    monkeypatch.setattr(session, "connect", connect)
 
     assert main(["run", str(EXAMPLE), "--json"]) == ExitCode.INVALID
     [event] = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
@@ -497,7 +500,7 @@ def test_run_submit_via_mevblocker_uses_the_full_privacy_endpoint(dispatch, plan
 def test_submit_via_mevblocker_refuses_the_fallback_before_asking_for_keys(
     monkeypatch, plan_file, capsys
 ):
-    monkeypatch.setattr(cli, "connect", lambda *a, **k: pytest.fail("connected"))
+    monkeypatch.setattr(session, "connect", lambda *a, **k: pytest.fail("connected"))
     monkeypatch.setattr(cli, "read_accounts", lambda plan: pytest.fail("read keys"))
     path = plan_file(legacy_fallback=True)
 

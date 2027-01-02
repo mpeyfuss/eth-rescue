@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- pywebview returns results to the page through eval. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'nonce-{{nonce}}'; script-src 'nonce-{{nonce}}' 'unsafe-eval'; base-uri 'none'; form-action 'none'"
+    />
+    <title>ETH Rescue</title>
+    <style nonce="{{nonce}}">
+      {{style.css}}
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>ETH Rescue</h1>
+      <span id="version" class="muted"></span>
+    </header>
+    <main>
+      <div id="update" class="card row" role="status" hidden>
+        <div>
+          <strong id="update-title"></strong>
+          <p id="update-detail" class="muted"></p>
+        </div>
+        <button id="install-update" class="primary">Update and restart</button>
+        <a id="download-update" class="button" href="https://github.com/mpeyfuss/eth-rescue/releases/latest" target="_blank" rel="noreferrer">Download</a>
+      </div>
+      <section id="load-view">
+        <div id="drop" class="card drop">
+          <h2>Open your rescue plan</h2>
+          <p class="muted">Drop <code>plan.json</code> here, or choose it.</p>
+          <button id="choose" class="primary">Choose plan.json</button>
+          <input id="file" type="file" accept=".json,application/json" hidden />
+        </div>
+        <p id="load-error" class="notice danger pre" role="alert" hidden></p>
+        <div class="card row">
+          <div>
+            <strong>No plan yet?</strong>
+            <p class="muted">Build one on the website. It never asks for keys.</p>
+          </div>
+          <a class="button" href="https://eth-rescue.marcopeyfuss.com/" target="_blank" rel="noreferrer">Open plan builder</a>
+        </div>
+        <div class="card row">
+          <div>
+            <strong>Need a gas wallet?</strong>
+            <p class="muted">Create a fresh wallet to pay the rescue's fees.</p>
+          </div>
+          <button id="new-wallet">Create gas wallet</button>
+        </div>
+      </section>
+
+      <section id="plan-view" hidden>
+        <div class="card">
+          <div class="row">
+            <h2>Rescue plan</h2>
+            <button id="change-plan" class="link">Use another plan</button>
+          </div>
+          <dl id="wallets"></dl>
+          <p id="fee-warning" class="notice warn" hidden></p>
+          <ol id="actions"></ol>
+        </div>
+
+        <form id="keys-form" class="card" autocomplete="off">
+          <h2>Private keys</h2>
+          <p class="muted">
+            Only checking the plan? It is valid, so you can stop here. Enter keys when you are ready to run it.
+          </p>
+          <p class="muted">
+            Keys stay in this app's memory and are never saved or sent. They are forgotten when you close it.
+          </p>
+          <label for="compromised-key">Compromised wallet private key</label>
+          <input id="compromised-key" type="password" autocomplete="off" spellcheck="false" required />
+          <p id="compromised-error" class="field-error" role="alert"></p>
+          <label for="gas-key">Gas wallet private key</label>
+          <input id="gas-key" type="password" autocomplete="off" spellcheck="false" required />
+          <p id="gas-error" class="field-error" role="alert"></p>
+          <button class="primary">Check keys</button>
+        </form>
+
+        <div id="start-card" class="card" hidden>
+          <div class="row">
+            <p class="ok-text">✓ Both keys match this plan</p>
+            <button id="forget-keys" class="link">Forget keys</button>
+          </div>
+          <p class="muted">
+            Gas wallet: <code id="gas-address"></code>
+          </p>
+          <div class="buttons">
+            <button id="simulate">Simulate only</button>
+            <button id="run" class="primary">Start rescue</button>
+          </div>
+          <p class="muted">
+            Both wait for the gas wallet to hold enough ETH and test the rescue first. Start rescue then asks you before
+            anything is sent.
+          </p>
+          <details>
+            <summary>Advanced</summary>
+            <label for="rpc">Ethereum RPC URL (optional)</label>
+            <input id="rpc" type="text" placeholder="Public RPC" autocomplete="off" spellcheck="false" />
+            <label for="submit-via">Send through</label>
+            <select id="submit-via"></select>
+            <p id="submit-note" class="muted"></p>
+          </details>
+          <p id="start-error" class="field-error" role="alert"></p>
+        </div>
+      </section>
+
+      <section id="run-view" hidden>
+        <div id="status" class="card status" role="status">
+          <span id="spinner" class="spinner" aria-hidden="true"></span>
+          <div>
+            <h2 id="headline"></h2>
+            <p id="detail" class="muted"></p>
+          </div>
+        </div>
+        <div id="funding" class="card attention" hidden>
+          <h2>Send <span id="missing"></span> to the gas wallet</h2>
+          <div class="row">
+            <code id="funding-address"></code>
+            <button id="copy-funding">Copy address</button>
+          </div>
+          <p id="funding-detail" class="muted"></p>
+        </div>
+        <div id="confirm" class="card attention" hidden>
+          <h2>Ready to send</h2>
+          <p>The simulation passed. Rescued assets and leftover ETH go to:</p>
+          <code id="confirm-destination"></code>
+          <p id="confirm-custom" class="notice warn" hidden></p>
+          <p id="confirm-fees"></p>
+          <p id="confirm-note" class="muted"></p>
+          <div class="buttons">
+            <button id="decline">Don't send</button>
+            <button id="send" class="primary">Send rescue now</button>
+          </div>
+        </div>
+        <div id="outcomes" class="card" hidden>
+          <h2>Results</h2>
+          <ol id="outcome-list"></ol>
+        </div>
+        <div class="card">
+          <h2>Activity</h2>
+          <ol id="log"></ol>
+        </div>
+        <div class="buttons">
+          <button id="stop">Stop</button>
+          <button id="back" class="primary" hidden>Back to plan</button>
+          <button id="save-log" hidden>Save debug log…</button>
+        </div>
+        <p id="save-note" class="muted" role="status"></p>
+      </section>
+    </main>
+
+    <dialog id="wallet-dialog">
+      <h2>New gas wallet</h2>
+      <p class="notice warn">Save the private key now. It is shown once and not stored anywhere.</p>
+      <label>Address</label>
+      <div class="row"><code id="wallet-address"></code><button id="copy-wallet-address">Copy</button></div>
+      <label>Private key</label>
+      <div class="row"><code id="wallet-key"></code><button id="copy-wallet-key">Copy</button></div>
+      <p class="muted">
+        Enter the address as the gas wallet in the plan builder, and keep the key to recover any ETH left over.
+      </p>
+      <div class="buttons"><button id="close-wallet" class="primary">I saved the key</button></div>
+    </dialog>
+
+    <dialog id="quit-dialog">
+      <h2>Stop the rescue and quit?</h2>
+      <p id="quit-note"></p>
+      <div class="buttons">
+        <button id="keep-running" class="primary">Keep running</button>
+        <button id="quit" class="danger">Stop and quit</button>
+      </div>
+    </dialog>
+    <script nonce="{{nonce}}">
+      {{app.js}}
+    </script>
+  </body>
+</html>

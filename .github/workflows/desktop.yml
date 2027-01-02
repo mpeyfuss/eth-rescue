@@ -1,0 +1,109 @@
+name: Desktop app
+
+# Every run keeps its builds as workflow artifacts. A version tag also attaches them
+# to a draft release, with an update.json signed by the update key. That key lives in
+# the "release" environment, so nothing is signed until a reviewer approves the run.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - eth_rescue/desktop/**
+      - packaging/**
+      - pyproject.toml
+      - uv.lock
+      - .github/workflows/desktop.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos-arm64, os: macos-15 }
+          - { name: macos-x64, os: macos-15-intel }
+          - { name: windows-x64, os: windows-2025 }
+          - { name: linux-x64, os: ubuntu-24.04 }
+    defaults:
+      run:
+        shell: bash
+    env:
+      # The Linux runner has no FUSE, so AppImages unpack themselves to run.
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+      DISPLAY_WRAPPER: ${{ matrix.name == 'linux-x64' && 'xvfb-run -a' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Release tag matches the package version
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "v$(uv version --short)"
+      - name: Install Qt's system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $(cat packaging/linux-packages.txt) xvfb xauth
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        run: choco install innosetup --version=6.7.1 --no-progress -y
+      - run: uv sync --locked --extra desktop --group bundle
+      - run: uv run --no-sync pytest tests/desktop/test_copies.py
+      - name: Build, self-test and package
+        run: $DISPLAY_WRAPPER uv run --no-sync python packaging/build.py --out out
+      - name: Update an installed copy
+        run: $DISPLAY_WRAPPER uv run --no-sync python packaging/demo_update.py --check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eth-rescue-${{ matrix.name }}
+          path: out/
+          if-no-files-found: error
+
+  release:
+    name: Attach to a draft release
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: builds
+          merge-multiple: true
+      - run: uv sync --locked --extra desktop
+      - name: Sign update.json
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+          UPDATE_KEY_PASSPHRASE: ${{ secrets.UPDATE_KEY_PASSPHRASE }}
+        run: uv run --no-sync python packaging/release.py sign "$GITHUB_REF_NAME" builds
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          (cd builds && sha256sum eth-rescue-*) > SHA256SUMS
+          draft="$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null || true)"
+          if [ "$draft" = false ]; then
+            echo "::error::$GITHUB_REF_NAME is already published; not replacing its files"
+            exit 1
+          fi
+          test -n "$draft" ||
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME"
+          gh release upload "$GITHUB_REF_NAME" builds/eth-rescue-* builds/update.json SHA256SUMS --clobber

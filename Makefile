@@ -1,4 +1,4 @@
-.PHONY: fmt lint schema test test-unit test-integration test-fork test-all web-install web-dev web-test web-build
+.PHONY: fmt lint schema test test-unit test-integration test-fork test-all web-install web-dev web-test web-build desktop desktop-build desktop-update-demo
 
 fmt:
 	uv run ruff format .
@@ -46,3 +46,14 @@ web-test:
 
 web-build:
 	cd web && bun run build
+
+desktop:
+	uv run --extra desktop python -m eth_rescue.desktop
+
+# An unsigned app in dist/ and its installer or disk image in dist/release/.
+desktop-build:
+	uv run --extra desktop --group bundle python packaging/build.py
+
+# Try the updater: builds this version and a pretend newer one, served locally.
+desktop-update-demo:
+	uv run --extra desktop --group bundle python packaging/demo_update.py

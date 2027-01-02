@@ -2,7 +2,7 @@
 
 `eth-rescue` moves assets and contract control out of an Ethereum account whose private key or seed phrase has been compromised, using private Flashbots bundles so a sweeper bot never sees ETH arrive in the wallet.
 
-You build a rescue plan (`plan.json`) in the web plan builder, or by hand, and the CLI runs it. The plan holds addresses only. The CLI asks for private keys in a hidden prompt on your own machine.
+You build a rescue plan (`plan.json`) in the [web plan builder](https://eth-rescue.marcopeyfuss.com/), or by hand, and run it on your own machine with the desktop app or the CLI. The plan holds addresses only. The app and the CLI ask for private keys themselves.
 
 > [!WARNING]
 > A clean simulation does not guarantee inclusion or recovery. An attacker holding the same key can spend the wallet's nonce or move assets first, builders may ignore the bundle, and private submission cannot make a contested account trustworthy.
@@ -11,6 +11,10 @@ You build a rescue plan (`plan.json`) in the web plan builder, or by hand, and t
 > This is experimental software provided "as is," without warranty of any kind. Use it entirely at your own risk. To the fullest extent permitted by law, the authors, maintainers, and contributors are not liable for lost funds or assets, failed or partial rescues, transaction fees, compromised credentials, or any other damages arising from its use. See the [MIT License](LICENSE) for the governing terms.
 
 ## User guide
+
+### Desktop app
+
+Download the app for macOS, Windows or Linux from the [latest release](https://github.com/mpeyfuss/eth-rescue/releases/latest). It needs no terminal, uv or Python. The app isn't registered with Apple or Microsoft, so your computer warns you the first time you open it. The [website](https://eth-rescue.marcopeyfuss.com/) shows how to allow it. The Linux AppImage needs Ubuntu 24.04 or a similarly recent system; on anything older, use the CLI. The rest of this guide covers the CLI, which runs the same engine.
 
 ### Requirements
 
@@ -22,12 +26,12 @@ You build a rescue plan (`plan.json`) in the web plan builder, or by hand, and t
 Run a pinned release so a cached older eth-rescue, with a different plan format, is never used:
 
 ```sh
-uvx eth-rescue@1.1.0 --help
-uvx eth-rescue@1.1.0 gas-wallet new          # optional: a fresh wallet to pay fees (--out FILE saves the key to a private file)
-uvx eth-rescue@1.1.0 validate plan.json      # schema + calldata check, offline, no keys
-uvx eth-rescue@1.1.0 simulate plan.json      # build and simulate phase 1, never sends
-uvx eth-rescue@1.1.0 run plan.json           # the rescue
-uvx eth-rescue@1.1.0 schema                  # print the plan JSON Schema
+uvx eth-rescue@1.2.0 --help
+uvx eth-rescue@1.2.0 gas-wallet new          # optional: a fresh wallet to pay fees (--out FILE saves the key to a private file)
+uvx eth-rescue@1.2.0 validate plan.json      # schema + calldata check, offline, no keys
+uvx eth-rescue@1.2.0 simulate plan.json      # build and simulate phase 1, never sends
+uvx eth-rescue@1.2.0 run plan.json           # the rescue
+uvx eth-rescue@1.2.0 schema                  # print the plan JSON Schema
 ```
 
 Each command's `--help` lists its flags and exit codes. `--json` prints NDJSON events on stdout; warnings and errors go to stderr. To use your own RPC, set `ETH_RESCUE_RPC_URL` rather than passing `--rpc`, so an API key in the URL stays out of your shell history (printed errors never show URL paths).
@@ -37,7 +41,7 @@ Each command's `--help` lists its flags and exit codes. `--json` prints NDJSON e
 If `run` simulates cleanly but ends with "Not included", builders may not be picking up the bundle. First check on a block explorer that the gas wallet sent nothing, then send the rescue through [MEV Blocker](https://docs.mevblocker.io/) instead:
 
 ```sh
-uvx eth-rescue@1.1.0 run plan.json --submit-via mevblocker
+uvx eth-rescue@1.2.0 run plan.json --submit-via mevblocker
 ```
 
 It still simulates on the Flashbots relay and asks before sending. It then sends one private transaction, once, to MEV Blocker's `/fullprivacy` endpoint and watches for `options.max_blocks` blocks (at most 50, when the signed request expires). The differences from a bundle:
@@ -124,6 +128,41 @@ The CLI runs on Ethereum mainnet only. Testnet Flashbots relays rarely land bund
 
 `web/` is a static Vite + React app that builds `plan.json` from addresses. It never asks for keys, and it refuses input that looks like a private key or seed phrase. It can look up what the compromised wallet holds (Alchemy for tokens and NFTs, the Transient API for listings and creator contracts); names come from those providers, so check every address before adding it. The draft is saved in the browser, except custom-call arguments.
 
+## Desktop app internals
+
+`eth_rescue/desktop/` is a small window over the same engine, for people who don't use a terminal: open `plan.json`, enter both keys, then simulate or run. Plans come from the web builder.
+
+Keys are held in memory only, until you load another plan, choose "Forget keys" or close the app. The page is plain HTML with no dependencies. No local web server runs, and its content policy blocks the page from making network requests.
+
+| Command | What it does |
+| --- | --- |
+| `make desktop` | Run from source |
+| `make desktop-build` | Build for the OS you are on: the app in `dist/`, and a `.dmg`, Windows installer or AppImage in `dist/release/` |
+| `make desktop-update-demo` | Try an update against a pretend newer version served from your computer. Close ETH Rescue first |
+
+The Windows build needs [Inno Setup 6](https://jrsoftware.org/isinfo.php). The Linux build needs the packages in `packaging/linux-packages.txt`.
+
+### Updates
+
+An installed app asks GitHub for the latest release's `update.json` when it opens, and offers "Update and restart" when there is a newer version. It never installs on its own, and never during a rescue or while another copy of the app is open. It accepts only an `update.json` signed with the update key, which lists each build's SHA-256 and the oldest version still safe to use. Only approved release runs can use that key, so changing the release files is not enough to push code to users.
+
+### Releasing
+
+Set up once:
+
+1. In the repository's Settings → Environments, create `release`. Add yourself as a required reviewer, turn off administrator bypass, and limit it to `v*` tags.
+2. Run `uv run --extra desktop python packaging/release.py keygen`, commit `packaging/update-config.json`, then run the two `gh secret set` commands it prints.
+3. Back up the key file and its passphrase. Installed apps trust no other key.
+
+The update key only signs updates. The builds have no Apple or Microsoft signature.
+
+For each release:
+
+1. Bump the version with `uv version 1.2.0`, and `VERSION` in `web/src/guide.ts`. If older apps are no longer safe to use, raise `packaging/oldest-safe-version.txt`.
+2. Merge to `main`, then push the tag (`v1.2.0`) from there straight away: the website already links to this version, and its downloads only work once the release is published.
+3. Once every platform is built and tested, approve the run. It then attaches the builds and the signed `update.json` to a draft release.
+4. Try the files, then publish the draft. That also publishes to PyPI, and installed apps start offering the update.
+
 ## Developer guide
 
 ```sh
@@ -145,7 +184,7 @@ uv run eth-rescue --help
 
 Contract tests: `cd contracts && forge test`.
 
-`eth_rescue/`: `plan.py` (models, expansion), `calldata.py` (ABI rules), `bundle.py` (building and signing), `engine.py` (fund → simulate → send → verify → fallback), `checks.py` (postconditions), `relay.py` (Flashbots), `cli.py`, `report.py`/`ui.py` (output).
+`eth_rescue/`: `plan.py` (models, expansion), `calldata.py` (ABI rules), `bundle.py` (building and signing), `engine.py` (fund → simulate → send → verify → fallback), `checks.py` (postconditions), `relay.py` (Flashbots), `session.py` (key checks, connecting and error reporting, shared by the CLI and the app), `cli.py`, `desktop/`, `report.py`/`ui.py` (output).
 
 The ABI rules are shared with the web builder through `tests/fixtures/abi_vectors.json`: `tests/test_calldata.py` and `web/test/custom.test.ts` must agree on every vector, so a plan the builder accepts encodes to the same bytes in the CLI.
 

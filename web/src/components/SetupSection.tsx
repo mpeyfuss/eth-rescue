@@ -1,7 +1,7 @@
 import { ArrowRight, Check, Fuel, MonitorX, ShieldCheck, TriangleAlert } from "lucide-react";
 import type { Mode } from "../App";
 import type { WalletSnapshot } from "../discovery/onchain";
-import { COMMANDS } from "../guide";
+import { COMMANDS, type Tool } from "../guide";
 import { addressProblem, sameAddress } from "../plan/address";
 import { type Draft, type DraftEvent, type DraftField, type Network, NETWORKS } from "../plan/draft";
 import { CommandLine } from "./Command";
@@ -16,6 +16,7 @@ export interface WalletSnapshots {
 
 interface Props {
   mode: Mode;
+  tool: Tool;
   draft: Draft;
   dispatch: (event: DraftEvent) => void;
   errorFor: (path: string, value: string) => string | undefined;
@@ -28,6 +29,7 @@ const GAS_READY_WEI = 15_000_000_000_000_000n; // 0.015 ETH
 
 export function SetupSection({
   mode,
+  tool,
   draft,
   dispatch,
   errorFor,
@@ -150,10 +152,19 @@ export function SetupSection({
         />
         <details className="inline-details">
           <summary>Need a fresh gas wallet?</summary>
-          <p className="muted">
-            Run this in your terminal. It prints a new private key once, so save it somewhere safe:
-          </p>
-          <CommandLine command={COMMANDS.gasWallet} />
+          {tool === "app" ? (
+            <p className="muted">
+              Click <strong>Create gas wallet</strong> in the ETH Rescue app. It shows a new private key once, so save
+              it somewhere safe.
+            </p>
+          ) : (
+            <>
+              <p className="muted">
+                Run this in your terminal. It prints a new private key once, so save it somewhere safe:
+              </p>
+              <CommandLine command={COMMANDS.gasWallet} />
+            </>
+          )}
         </details>
       </div>
 
@@ -240,8 +251,8 @@ function WalletPreflightStatus({
         <p className={funded ? "onchain-pill ok" : "onchain-pill warn"}>
           <strong>On-chain:</strong> {snapshot.ethFormatted}
           {funded
-            ? ", likely enough. The rescue tool checks the exact amount."
-            : ". Send it about 0.02–0.05 ETH. The rescue tool tells you the exact amount when you run it."}
+            ? ", likely enough. ETH Rescue checks the exact amount."
+            : ". Send it about 0.02–0.05 ETH. ETH Rescue tells you the exact amount when you run it."}
         </p>
       )}
     </div>
@@ -326,7 +337,7 @@ function LiveWalletDiagram({
               <p>Pays fees so ETH never sits in the compromised wallet.</p>
             )}
           </div>
-          <span className="wallet-badge">Key typed in the terminal</span>
+          <span className="wallet-badge">Key typed on your computer</span>
         </div>
 
         <div className="wallet-arrow" aria-hidden="true">
@@ -350,7 +361,7 @@ function LiveWalletDiagram({
               <p>Signs permission to move its assets and ETH out.</p>
             )}
           </div>
-          <span className="wallet-badge">Key typed in the terminal</span>
+          <span className="wallet-badge">Key typed on your computer</span>
         </div>
 
         <div className="wallet-arrow" aria-hidden="true">

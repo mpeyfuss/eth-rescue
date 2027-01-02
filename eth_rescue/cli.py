@@ -2,21 +2,15 @@ import argparse
 import getpass
 import math
 import os
-import platform
 import sys
 import textwrap
-import traceback
 import warnings
-from contextlib import suppress
-from dataclasses import replace
 from decimal import Decimal, InvalidOperation
-from importlib.metadata import PackageNotFoundError, version
+from functools import partial
 from pathlib import Path
 from typing import NoReturn, TextIO
-from urllib.parse import urlsplit
 
 from eth_account import Account
-from eth_account.signers.local import LocalAccount
 from eth_utils import to_hex
 from rich_argparse import RawDescriptionRichHelpFormatter
 
@@ -26,15 +20,23 @@ from eth_rescue.bundle import (
     MAX_GAS_MULTIPLIER,
     MIN_GAS_MULTIPLIER,
 )
-from eth_rescue.debug import DebugLog, DebugReporter, TeeReporter
-from eth_rescue.engine import HIGH_PRIORITY_FEE_GWEI, ExitCode, RescueContext
-from eth_rescue.networks import NETWORKS, PRIVATE_RPCS, connect
+from eth_rescue.engine import HIGH_PRIORITY_FEE_GWEI, ExitCode
+from eth_rescue.networks import PRIVATE_RPCS
 from eth_rescue.plan import Plan, PlanError, expand, load_plan, render_schema
 from eth_rescue.report import JsonReporter, Reporter, RichReporter
+from eth_rescue.session import (
+    FLASHBOTS,
+    Accounts,
+    Frontend,
+    RescueOptions,
+    SessionError,
+    app_version,
+    compromised_account,
+    gas_account,
+    rescue,
+)
 
 RPC_ENV = "ETH_RESCUE_RPC_URL"
-FLASHBOTS = "flashbots"
-LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 GUIDE_URL = "https://github.com/mpeyfuss/eth-rescue#readme"
 HELP_WIDTH = 72
 
@@ -69,10 +71,6 @@ RUN_EXIT_CODES = {
         "interrupted; the message says whether a bundle was already submitted"
     ),
 }
-
-
-class CliError(Exception):
-    pass
 
 
 class ArgumentParser(argparse.ArgumentParser):
@@ -127,9 +125,9 @@ def _create_private_file(path: Path) -> TextIO:
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError as e:
-        raise CliError(f"{path} already exists; not overwriting it") from e
+        raise SessionError(f"{path} already exists; not overwriting it") from e
     except OSError as e:
-        raise CliError(f"could not create {path}: {e.strerror or e}") from e
+        raise SessionError(f"could not create {path}: {e.strerror or e}") from e
     return os.fdopen(fd, "w", encoding="utf-8")
 
 
@@ -144,7 +142,7 @@ def _new_gas_wallet(args: argparse.Namespace) -> int:
     if args.out is not None:
         try:
             _write_new_key(args.out, key)
-        except CliError as e:
+        except SessionError as e:
             ui.error(str(e))
             return ExitCode.INVALID
     # Plain lines, not a rich panel, so the key never wraps or picks up borders.
@@ -196,40 +194,22 @@ def _hidden_input(prompt: str) -> str:
         try:
             return getpass.getpass(prompt)
         except getpass.GetPassWarning as e:
-            raise CliError(
+            raise SessionError(
                 "this terminal cannot hide typed input; run in a regular terminal"
             ) from e
         except EOFError as e:
-            raise CliError("no private key was entered") from e
+            raise SessionError("no private key was entered") from e
 
 
-def _read_key(label: str) -> LocalAccount:
-    raw = _hidden_input(f"{label} private key (hidden): ").strip()
-    try:
-        return Account.from_key(raw)
-    except ValueError as e:
-        raise CliError(f"{label} private key is not valid") from e
-
-
-def read_accounts(plan: Plan) -> tuple[LocalAccount, LocalAccount]:
+def read_accounts(plan: Plan) -> Accounts:
     if not sys.stdin.isatty():
-        raise CliError("private keys are entered at a hidden prompt; run in a terminal")
-    compromised = _read_key("Compromised wallet")
-    if compromised.address != plan.compromised:
-        raise CliError(
-            f"compromised wallet key is for {compromised.address}, "
-            f"but the plan's compromised wallet is {plan.compromised}"
+        raise SessionError(
+            "private keys are entered at a hidden prompt; run in a terminal"
         )
-    gas = _read_key("Gas wallet")
-    if plan.gas_wallet is not None and gas.address != plan.gas_wallet:
-        raise CliError(
-            f"gas wallet key is for {gas.address}, "
-            f"but the plan's gas_wallet is {plan.gas_wallet}"
-        )
-    if gas.address in (plan.compromised, plan.destination):
-        raise CliError(
-            "gas wallet must differ from the compromised and destination wallets"
-        )
+    compromised = compromised_account(
+        plan, _hidden_input("Compromised wallet private key (hidden): ")
+    )
+    gas = gas_account(plan, _hidden_input("Gas wallet private key (hidden): "))
     return compromised, gas
 
 
@@ -245,102 +225,29 @@ def _confirm() -> bool:
         return False
 
 
-def _check_rpc_url(url: str, reporter: Reporter) -> None:
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise CliError("the RPC URL must be an http(s) URL")
-    if parts.scheme == "http" and parts.hostname not in LOCAL_HOSTS:
-        reporter.message(
-            "warning",
-            "The RPC URL is plain http: anyone on the network path can read and "
-            "alter its answers. Prefer https.",
-        )
-
-
-def _context(
-    args: argparse.Namespace, reporter: Reporter, log: DebugLog | None
-) -> tuple[Plan, RescueContext]:
-    trace = log.record if log is not None else None
-    plan = load_plan(args.plan)
-    if trace is not None:
-        trace("plan_file", plan=plan.model_dump(mode="json"))
-    private_rpc = PRIVATE_RPCS.get(args.submit_via)
-    if private_rpc is not None and plan.options.legacy_fallback:
-        raise CliError(
-            f"--submit-via {args.submit_via} cannot run the legacy fallback, which "
-            "needs a Flashbots bundle: set options.legacy_fallback to false in the plan"
-        )
-    if private_rpc is not None:
-        private_rpc = replace(private_rpc, trace=trace)
-    network = NETWORKS[plan.network]
-    if network["eth_rescue"] is None or network["eth_rescue_codehash"] is None:
-        raise CliError(f"EthRescue is not deployed on {network['label']} yet")
-    if args.rpc:
-        _check_rpc_url(args.rpc, reporter)
-    # A throwaway relay identity: Flashbots reputation is not worth linking runs.
-    w3 = connect(network, Account.create(), rpc=args.rpc or None, trace=trace)
-    reporter.message("info", f"Connected to {network['label']}.")
-    compromised, gas = read_accounts(plan)
-    if log is not None:
-        for account in (compromised, gas):
-            log.hide(bytes(account.key).hex(), "private-key")
-    return plan, RescueContext(
-        w3=w3,
-        compromised=compromised,
-        gas=gas,
-        destination=plan.destination,
-        reporter=reporter,
-        rescue_contract=network["eth_rescue"],
-        rescue_codehash=network["eth_rescue_codehash"],
-        network=network["label"],
-        extra_priority_fee_gwei=Decimal(plan.options.priority_fee_gwei),
-        gas_multiplier=args.gas_multiplier,
-        max_blocks=plan.options.max_blocks,
-        funding_timeout=args.funding_timeout,
-        private_rpc=private_rpc,
-        trace=trace,
-    )
-
-
-def _after_stop(reporter: Reporter, ctx: RescueContext) -> None:
-    if not ctx.progress.sent:
-        reporter.message("warning", "Nothing was sent.")
-        return
-    reporter.message(
-        "warning",
-        "A bundle was already submitted and may still be included. Check the gas "
-        f"wallet {ctx.gas.address} on a block explorer before running again.",
-    )
-
-
 def _rescue(args: argparse.Namespace) -> int:
     reporter = _reporter(args)
+    options = RescueOptions(
+        rpc=args.rpc,
+        submit_via=args.submit_via,
+        gas_multiplier=args.gas_multiplier,
+        funding_timeout=args.funding_timeout,
+    )
+    frontend = Frontend(
+        reporter=reporter,
+        read_accounts=read_accounts,
+        confirm=(lambda: True) if getattr(args, "yes", False) else _confirm,
+    )
+    load = partial(load_plan, args.plan)
     if args.debug_file is None:
-        return _run_rescue(args, reporter, None)
+        return rescue(args.command, load, options, frontend)
     try:
         file = _create_private_file(args.debug_file)
-    except CliError as e:
+    except SessionError as e:
         reporter.message("error", str(e))
         return ExitCode.INVALID
     with file:
-        log = DebugLog(file)
-        log.hide(str(Path.home()), "home")
-        if args.rpc:  # some providers put the API key in the hostname
-            with suppress(ValueError):  # a malformed URL is reported later
-                log.hide(urlsplit(args.rpc).hostname, "rpc-host")
-        log.record(
-            "start",
-            version=_version(),
-            python=platform.python_version(),
-            platform=platform.platform(),
-            command=args.command,
-            submit_via=args.submit_via,
-            rpc="custom" if args.rpc else "default",
-            gas_multiplier=args.gas_multiplier,
-            funding_timeout=args.funding_timeout,
-        )
-        code = _run_rescue(args, TeeReporter(reporter, DebugReporter(log)), log)
-        log.record("exit", code=int(code))
+        code = rescue(args.command, load, options, frontend, debug=file)
     reporter.message(
         "info",
         f"Debug log written to {args.debug_file}. It has no private keys or signed "
@@ -348,40 +255,6 @@ def _rescue(args: argparse.Namespace) -> int:
         "share it privately.",
     )
     return code
-
-
-def _run_rescue(
-    args: argparse.Namespace, reporter: Reporter, log: DebugLog | None
-) -> int:
-    try:
-        plan, ctx = _context(args, reporter, log)
-    except (PlanError, CliError, ConnectionError) as e:
-        reporter.message("error", str(e))
-        return ExitCode.INVALID
-    except Exception as e:  # HTTP and RPC errors from the provider
-        reporter.message("error", f"Could not reach the network: {e}")
-        return ExitCode.INVALID
-
-    rescue_data = expand(plan)
-    try:
-        if args.command == "simulate":
-            return engine.simulate(ctx, rescue_data, plan.options.legacy_fallback)
-        return engine.run(
-            ctx,
-            rescue_data,
-            confirm=(lambda: True) if args.yes else _confirm,
-            legacy_fallback=plan.options.legacy_fallback,
-        )
-    except KeyboardInterrupt:
-        reporter.message("warning", "Interrupted.")
-        _after_stop(reporter, ctx)
-        return ExitCode.INTERRUPTED
-    except Exception as e:
-        if log is not None:
-            log.record("traceback", lines=traceback.format_exc().splitlines())
-        reporter.message("error", f"Stopped by an unexpected error: {e}")
-        _after_stop(reporter, ctx)
-        return ExitCode.NOT_INCLUDED if ctx.progress.sent else ExitCode.INVALID
 
 
 def _add_json_argument(parser: argparse.ArgumentParser) -> None:
@@ -433,13 +306,6 @@ def _add_rescue_arguments(parser: argparse.ArgumentParser) -> None:
     parser.set_defaults(handler=_rescue, submit_via=FLASHBOTS)
 
 
-def _version() -> str:
-    try:
-        return version("eth-rescue")
-    except PackageNotFoundError:
-        return "unknown"
-
-
 def _paragraphs(*texts: str) -> str:
     return "\n\n".join(textwrap.fill(text, HELP_WIDTH) for text in texts)
 
@@ -481,7 +347,9 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         epilog=_root_epilog(),
     )
-    parser.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
+    parser.add_argument(
+        "--version", action="version", version=f"%(prog)s {app_version()}"
+    )
     commands = parser.add_subparsers(
         dest="command", required=True, title="commands", metavar="COMMAND"
     )

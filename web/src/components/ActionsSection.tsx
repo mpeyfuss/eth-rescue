@@ -89,7 +89,7 @@ const TYPE_NOTES: Partial<Record<ActionType, string>> = {
 };
 
 const ADDRESS_FIELDS = new Set(["contract", "auction_house", "target"]);
-const GAS_HINT = "Minimum gas; the CLI raises it from a live estimate.";
+const GAS_HINT = "Minimum gas; ETH Rescue raises it from a live estimate.";
 
 async function getReader(injected?: OnchainReader): Promise<OnchainReader> {
   if (injected) return injected;
@@ -910,7 +910,7 @@ function CustomArgs({ action, destination, update, error }: CustomArgsProps) {
         Arguments{" "}
         <WhyTip label="Custom call safety">
           <p>
-            The CLI calls this exact function as your compromised wallet. These arguments, not the destination wallet
+            ETH Rescue calls this exact function as your compromised wallet. These arguments, not the destination wallet
             setting, decide where assets go, so check every address argument.
           </p>
         </WhyTip>

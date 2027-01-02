@@ -219,6 +219,25 @@ def test_stop_after_the_last_check_of_the_chain_still_prevents_the_send(
     assert _texts(state)[-1] == "Nothing was sent."
 
 
+def test_stop_while_a_private_send_is_announced_prevents_it(ready, monkeypatch):
+    class Route:
+        label = "MEV Blocker"
+
+        def send_transaction(self, signed):
+            pytest.fail("sent")
+
+    def run(ctx, confirm):
+        monkeypatch.setattr(ctx.reporter, "submitting", lambda *a: ready.stop())
+        engine._submit_privately(ctx, Route(), b"", 1, 5)
+
+    _engine(monkeypatch, run)
+    ready.start("run", "", "flashbots")
+
+    state = _finish(ready)
+    assert state["code"] == ExitCode.INTERRUPTED
+    assert _texts(state)[-1] == "Nothing was sent."
+
+
 def test_stop_during_the_first_send_prevents_the_rest(ready, monkeypatch):
     bundle = PreparedBundle([], 0, 0, 0, 0, 0, 1, 0, 0, 0)
     sent = []

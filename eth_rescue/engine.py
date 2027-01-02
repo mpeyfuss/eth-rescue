@@ -503,6 +503,7 @@ def _submit_privately(
     ctx.check_stop()
     ctx.reporter.message("info", f"Sending through {private_rpc.label}, not Flashbots.")
     ctx.reporter.submitting(first_block, first_block + block_count - 1)
+    ctx.check_stop()
     ctx.progress.sent = True
     try:
         _send_private_transaction(ctx, private_rpc, signed_transaction)

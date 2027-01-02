@@ -94,12 +94,20 @@ def _load_key() -> ECC.EccKey:
     return key
 
 
+def _numbers(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
 def sign(args: argparse.Namespace) -> None:
     version = args.tag.removeprefix("v")
     oldest_safe = OLDEST_SAFE.read_text().strip()
     for value in (version, oldest_safe):
         if not VERSION_RE.fullmatch(value):
             raise SystemExit(f"{value} is not a version like 1.2.0")
+    if _numbers(oldest_safe) > _numbers(version):
+        raise SystemExit(
+            f"oldest-safe-version.txt says {oldest_safe}, which is newer than {version}"
+        )
     found = {
         p.stem.removeprefix(PREFIX): p for p in args.builds.iterdir() if p.is_file()
     }

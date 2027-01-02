@@ -65,3 +65,15 @@ def test_sign_refuses_a_key_the_apps_do_not_trust(release, builds, monkeypatch):
     with pytest.raises(SystemExit, match="does not match"):
         release.sign(Namespace(tag="v1.2.0", builds=builds))
     assert not (builds / "update.json").exists()
+
+
+def test_sign_refuses_a_safety_floor_newer_than_the_release(
+    release, builds, tmp_path, monkeypatch
+):
+    floor = tmp_path / "oldest-safe-version.txt"
+    floor.write_text("1.10.0\n")
+    monkeypatch.setattr(release, "OLDEST_SAFE", floor)
+
+    with pytest.raises(SystemExit, match="newer than 1.9.0"):
+        release.sign(Namespace(tag="v1.9.0", builds=builds))
+    assert not (builds / "update.json").exists()

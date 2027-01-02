@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.resources import files
@@ -156,6 +157,18 @@ def _run(*command: str | Path) -> None:
         raise UpdateError(f"Could not install the update ({command[0]}).") from e
 
 
+def mount_image(package: Path, folder: Path) -> None:
+    """macOS sometimes refuses with "Resource temporarily unavailable"."""
+    for wait in (2, 5, None):
+        try:
+            return _run("/usr/bin/hdiutil", "attach", package, "-nobrowse",
+                        "-readonly", "-noautoopen", "-mountpoint", folder)  # fmt: skip
+        except UpdateError:
+            if wait is None:
+                raise
+            time.sleep(wait)
+
+
 def _relaunch(*command: str | Path) -> None:
     """Start a process that outlives this one and unpacks its own libraries."""
     env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
@@ -198,8 +211,7 @@ class MacInstaller:
         self.clean_up()
         mount = package.parent / "mount"
         mount.mkdir()
-        _run("/usr/bin/hdiutil", "attach", package, "-nobrowse", "-readonly",
-             "-noautoopen", "-mountpoint", mount)  # fmt: skip
+        mount_image(package, mount)
         try:
             _run("/usr/bin/ditto", mount / "ETH Rescue.app", new)
         finally:

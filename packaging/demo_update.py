@@ -21,7 +21,7 @@ from build import NAME, run
 from Crypto.PublicKey import ECC
 from release import public_hex, sign_feed
 
-from eth_rescue.desktop.update import platform_name
+from eth_rescue.desktop.update import mount_image, platform_name
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES = ("eth_rescue", "packaging", "pyproject.toml", "uv.lock", "README.md")
@@ -84,8 +84,7 @@ def _install(package: Path, folder: Path) -> Path:
     folder.mkdir()
     if sys.platform == "darwin":
         mount = folder / "mount"
-        run("hdiutil", "attach", package, "-nobrowse", "-readonly",
-            "-mountpoint", mount)  # fmt: skip
+        mount_image(package, mount)
         try:
             run("ditto", mount / f"{NAME}.app", folder / f"{NAME}.app")
         finally:

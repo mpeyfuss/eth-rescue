@@ -1,24 +1,18 @@
 name: Desktop app
 
 # Builds and tests the app on every platform and keeps the builds as workflow
-# artifacts. publish.yml calls this for a release.
+# artifacts. Every release runs this before it can be approved. To try a branch:
+# gh workflow run desktop.yml --ref BRANCH
 on:
   workflow_dispatch:
   workflow_call:
-  pull_request:
-    paths:
-      - eth_rescue/desktop/**
-      - packaging/**
-      - pyproject.toml
-      - uv.lock
-      - .github/workflows/desktop.yml
 
 permissions:
   contents: read
 
 concurrency:
   group: desktop-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 jobs:
   build:

@@ -308,3 +308,23 @@ def test_a_failed_update_lets_other_copies_run_again(tmp_path):
 
     assert "cancelled" in bridge.install_update()["error"]
     assert other.join()
+
+
+@pytest.mark.parametrize("failures, mounted", [(2, True), (3, False)])
+def test_mounting_an_update_is_retried(monkeypatch, tmp_path, failures, mounted):
+    calls = []
+
+    def attach(*command):
+        calls.append(command)
+        if len(calls) <= failures:
+            raise update.UpdateError("busy")
+
+    monkeypatch.setattr(update, "_run", attach)
+    monkeypatch.setattr(update.time, "sleep", lambda _: None)
+
+    if mounted:
+        update.mount_image(tmp_path / "app.dmg", tmp_path)
+    else:
+        with pytest.raises(update.UpdateError):
+            update.mount_image(tmp_path / "app.dmg", tmp_path)
+    assert len(calls) == 3

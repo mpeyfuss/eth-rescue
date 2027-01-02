@@ -159,7 +159,7 @@ The update key only signs updates. The builds have no Apple or Microsoft signatu
 For each release:
 
 1. In a pull request, run `uv version 1.2.3` and add a `## v1.2.3` section to `CHANGELOG.md`. If older apps are no longer safe to use, raise `packaging/oldest-safe-version.txt`.
-2. Merge it. The Release workflow builds and tests everything.
+2. Merge it. The Release workflow builds and tests everything. Pull requests don't build the apps, so after changing the app, its packaging or its packages, run `gh workflow run desktop.yml --ref BRANCH` before merging.
 3. Approve the run. To try the builds first, download them from the run's page. Approving signs the update, uploads to PyPI, creates the tag and publishes the release, and installed apps start offering it.
 
 If a step fails after the approval, rerun the failed jobs.

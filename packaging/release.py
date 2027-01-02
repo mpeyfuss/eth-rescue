@@ -2,13 +2,15 @@
 on every user's machine, so GitHub only gives it to approved release runs.
 
   keygen           create the key once, and put its public half in update-config.json
-  sign TAG DIR     write DIR/update.json for the builds in DIR (run by desktop.yml)"""
+  sign TAG DIR     write DIR/update.json for the builds in DIR (run by publish.yml)
+  notes TAG        print the release notes: its CHANGELOG.md section and the footer"""
 
 import argparse
 import getpass
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 
 from Crypto.PublicKey import ECC
@@ -18,6 +20,8 @@ from eth_rescue.desktop.update import VERSION_RE, verified_manifest
 
 CONFIG = Path(__file__).resolve().parent / "update-config.json"
 OLDEST_SAFE = CONFIG.with_name("oldest-safe-version.txt")
+CHANGELOG = CONFIG.parents[1] / "CHANGELOG.md"
+FOOTER = CONFIG.with_name("release-footer.md")
 SECRETS = ("UPDATE_KEY", "UPDATE_KEY_PASSPHRASE")
 KEY_FILE = Path.home() / ".config/eth-rescue/update-key.pem"
 RELEASES = "https://github.com/mpeyfuss/eth-rescue/releases/download"
@@ -120,6 +124,18 @@ def sign(args: argparse.Namespace) -> None:
     (args.builds / "update.json").write_bytes(feed)
 
 
+def release_notes(tag: str) -> str:
+    sections = re.split(r"(?m)^## (v\S+)$", CHANGELOG.read_text("utf-8"))[1:]
+    text = dict(zip(sections[::2], sections[1::2])).get(tag, "").strip()
+    if not text:
+        raise SystemExit(f"CHANGELOG.md has no notes for {tag}")
+    return f"{text}\n\n{FOOTER.read_text('utf-8')}"
+
+
+def notes(args: argparse.Namespace) -> None:
+    print(release_notes(args.tag), end="")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -130,6 +146,9 @@ def main() -> None:
     signer.add_argument("tag", help="release tag, such as v1.2.0")
     signer.add_argument("builds", type=Path, help="folder with every platform's build")
     signer.set_defaults(handler=sign)
+    noter = commands.add_parser("notes")
+    noter.add_argument("tag")
+    noter.set_defaults(handler=notes)
     args = parser.parse_args()
     args.handler(args)
 

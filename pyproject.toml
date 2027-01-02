@@ -1,6 +1,6 @@
 [project]
 name = "eth-rescue"
-version = "1.2.0"
+version = "1.2.1"
 description = "Run a JSON rescue plan that moves assets and contract control out of a compromised Ethereum account through private Flashbots bundles."
 readme = "README.md"
 license = "MIT"
@@ -14,7 +14,7 @@ dependencies = [
     "rich>=14.0.0",
     "rich-argparse>=1.8.0",
     "urllib3>=2",
-    "web3>=7.16,<8",
+    "web3>=8.0.0,<9",
 ]
 
 [project.urls]
@@ -24,6 +24,10 @@ Issues = "https://github.com/mpeyfuss/eth-rescue/issues"
 [tool.uv]
 required-version = ">=0.13.10,<0.14"
 exclude-newer = "7 days"
+
+[tool.ruff.lint]
+# Ruff's default rules grow between versions; these are the ones this code follows.
+select = ["E4", "E7", "E9", "F"]
 
 [tool.pytest.ini_options]
 markers = [

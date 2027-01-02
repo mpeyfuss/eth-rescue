@@ -2,12 +2,10 @@ export type Os = "macos" | "linux" | "windows";
 
 export type Tool = "app" | "cli";
 
-// Pinned to the release that reads these plans, so neither a cached older
-// eth-rescue nor a future incompatible one is used.
-export const VERSION = "1.2.0";
-export const CLI = `uvx eth-rescue@${VERSION}`;
+// "@latest" makes uvx check for a new version, so a cached older one is never used.
+export const CLI = "uvx eth-rescue@latest";
 const RELEASES = "https://github.com/mpeyfuss/eth-rescue/releases";
-export const RELEASE_PAGE = `${RELEASES}/tag/v${VERSION}`;
+export const RELEASE_PAGE = `${RELEASES}/latest`;
 export const RUN_STEPS =
   "asks for both private keys in a hidden prompt (nothing appears on screen as you type or paste, so paste once and press Enter), shows what the plan will do, waits until the gas wallet holds enough ETH (it tells you how much), simulates the rescue, and asks once before sending. If any action fails in the bundle, it automatically retries it as a direct transaction without asking again.";
 export const PLAN_FILE = "plan.json";
@@ -29,7 +27,7 @@ interface Download {
 
 const download = (label: string, file: string): Download => ({
   label,
-  url: `${RELEASES}/download/v${VERSION}/eth-rescue-${file}`,
+  url: `${RELEASES}/latest/download/eth-rescue-${file}`,
 });
 
 interface OsGuide {

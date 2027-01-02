@@ -816,8 +816,8 @@ def test_phase_2_drops_actions_that_fail_simulation(
             else [(1, [])] * len(entries)
         ),
     )
-    relay.sim_error = (
-        lambda signed: "reverted" if BAD_TARGET.encode() in signed else None
+    relay.sim_error = lambda signed: (
+        "reverted" if BAD_TARGET.encode() in signed else None
     )
     ctx = _ctx(reporter, chain, relay)
 
@@ -1067,8 +1067,8 @@ def test_failed_resimulation_after_submission_is_unknown_not_nothing_sent(
     reporter, chain
 ):
     relay = Relay(chain, land=lambda entries, block: False)
-    relay.sim_error = (
-        lambda signed: "nonce too low" if chain.block_number > 101 else None
+    relay.sim_error = lambda signed: (
+        "nonce too low" if chain.block_number > 101 else None
     )
     ctx = _ctx(reporter, chain, relay)
 
@@ -1085,8 +1085,8 @@ def test_failed_resimulation_after_submission_is_unknown_not_nothing_sent(
 def test_failed_resimulation_after_submission_finds_a_lagging_bundle(reporter, chain):
     relay = Relay(chain, land=lambda entries, block: block == 105)
     chain.receipt_lag = 2
-    relay.sim_error = (
-        lambda signed: "nonce too low" if chain.block_number > 101 else None
+    relay.sim_error = lambda signed: (
+        "nonce too low" if chain.block_number > 101 else None
     )
     stale_nonce = chain.gas_nonce
     legacy = preparer_legacy(chain)
@@ -1363,8 +1363,8 @@ def test_phase_2_stops_when_its_fund_transaction_fails_simulation(
 ):
     _use_7702(monkeypatch, chain)
     relay = Relay(chain, outcome=lambda entries: [(1, action_logs(False))])
-    relay.sim_error = (
-        lambda signed: "insufficient funds" if b"|fund|" in signed else None
+    relay.sim_error = lambda signed: (
+        "insufficient funds" if b"|fund|" in signed else None
     )
     ctx = _ctx(reporter, chain, relay)
 

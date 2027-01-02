@@ -23,15 +23,15 @@ Download the app for macOS, Windows or Linux from the [latest release](https://g
 
 ### Commands
 
-Run a pinned release so a cached older eth-rescue, with a different plan format, is never used:
+`@latest` makes uvx check for a new version, so a cached older eth-rescue is never used:
 
 ```sh
-uvx eth-rescue@1.2.0 --help
-uvx eth-rescue@1.2.0 gas-wallet new          # optional: a fresh wallet to pay fees (--out FILE saves the key to a private file)
-uvx eth-rescue@1.2.0 validate plan.json      # schema + calldata check, offline, no keys
-uvx eth-rescue@1.2.0 simulate plan.json      # build and simulate phase 1, never sends
-uvx eth-rescue@1.2.0 run plan.json           # the rescue
-uvx eth-rescue@1.2.0 schema                  # print the plan JSON Schema
+uvx eth-rescue@latest --help
+uvx eth-rescue@latest gas-wallet new          # optional: a fresh wallet to pay fees (--out FILE saves the key to a private file)
+uvx eth-rescue@latest validate plan.json      # schema + calldata check, offline, no keys
+uvx eth-rescue@latest simulate plan.json      # build and simulate phase 1, never sends
+uvx eth-rescue@latest run plan.json           # the rescue
+uvx eth-rescue@latest schema                  # print the plan JSON Schema
 ```
 
 Each command's `--help` lists its flags and exit codes. `--json` prints NDJSON events on stdout; warnings and errors go to stderr. To use your own RPC, set `ETH_RESCUE_RPC_URL` rather than passing `--rpc`, so an API key in the URL stays out of your shell history (printed errors never show URL paths).
@@ -41,7 +41,7 @@ Each command's `--help` lists its flags and exit codes. `--json` prints NDJSON e
 If `run` simulates cleanly but ends with "Not included", builders may not be picking up the bundle. First check on a block explorer that the gas wallet sent nothing, then send the rescue through [MEV Blocker](https://docs.mevblocker.io/) instead:
 
 ```sh
-uvx eth-rescue@1.2.0 run plan.json --submit-via mevblocker
+uvx eth-rescue@latest run plan.json --submit-via mevblocker
 ```
 
 It still simulates on the Flashbots relay and asks before sending. It then sends one private transaction, once, to MEV Blocker's `/fullprivacy` endpoint and watches for `options.max_blocks` blocks (at most 50, when the signed request expires). The differences from a bundle:
@@ -150,7 +150,7 @@ An installed app asks GitHub for the latest release's `update.json` when it open
 
 Set up once:
 
-1. In the repository's Settings → Environments, create `release`. Add yourself as a required reviewer, turn off administrator bypass, and limit it to `v*` tags.
+1. In the repository's Settings → Environments, create `release` with yourself as a required reviewer and administrator bypass off, and `pypi` with no reviewer. Limit both to the `main` branch. PyPI's trusted publisher is `publish.yml` with the `pypi` environment.
 2. Run `uv run --extra desktop python packaging/release.py keygen`, commit `packaging/update-config.json`, then run the two `gh secret set` commands it prints.
 3. Back up the key file and its passphrase. Installed apps trust no other key.
 
@@ -158,10 +158,11 @@ The update key only signs updates. The builds have no Apple or Microsoft signatu
 
 For each release:
 
-1. Bump the version with `uv version 1.2.0`, and `VERSION` in `web/src/guide.ts`. If older apps are no longer safe to use, raise `packaging/oldest-safe-version.txt`.
-2. Merge to `main`, then push the tag (`v1.2.0`) from there straight away: the website already links to this version, and its downloads only work once the release is published.
-3. Once every platform is built and tested, approve the run. It then attaches the builds and the signed `update.json` to a draft release.
-4. Try the files, then publish the draft. That also publishes to PyPI, and installed apps start offering the update.
+1. In a pull request, run `uv version 1.2.3` and add a `## v1.2.3` section to `CHANGELOG.md`. If older apps are no longer safe to use, raise `packaging/oldest-safe-version.txt`.
+2. Merge it. The Release workflow builds and tests everything. Pull requests don't build the apps, so after changing the app, its packaging or its packages, run `gh workflow run desktop.yml --ref BRANCH` before merging.
+3. Approve the run. To try the builds first, download them from the run's page. Approving signs the update, uploads to PyPI, creates the tag and publishes the release, and installed apps start offering it.
+
+If a step fails after the approval, rerun the failed jobs.
 
 ## Developer guide
 

@@ -14,7 +14,7 @@ You build a rescue plan (`plan.json`) in the [web plan builder](https://eth-resc
 
 ### Desktop app
 
-Download the app for macOS, Windows or Linux from the [latest release](https://github.com/mpeyfuss/eth-rescue/releases/latest). It needs no terminal, uv or Python. The Linux AppImage needs Ubuntu 24.04 or a similarly recent system; on anything older, use the CLI. The rest of this guide covers the CLI, which runs the same engine.
+Download the app for macOS, Windows or Linux from the [latest release](https://github.com/mpeyfuss/eth-rescue/releases/latest). It needs no terminal, uv or Python. The app isn't registered with Apple or Microsoft, so your computer warns you the first time you open it. The [website](https://eth-rescue.marcopeyfuss.com/) shows how to allow it. The Linux AppImage needs Ubuntu 24.04 or a similarly recent system; on anything older, use the CLI. The rest of this guide covers the CLI, which runs the same engine.
 
 ### Requirements
 
@@ -148,10 +148,18 @@ An installed app asks GitHub for the latest release's `update.json` when it open
 
 ### Releasing
 
-GitHub Actions builds, signs and notarizes everything. [`packaging/SIGNING.md`](packaging/SIGNING.md) covers the one-time setup.
+Set up once:
+
+1. In the repository's Settings → Environments, create `release`. Add yourself as a required reviewer, turn off administrator bypass, and limit it to `v*` tags.
+2. Run `uv run --extra desktop python packaging/release.py keygen`, commit `packaging/update-config.json`, then run the two `gh secret set` commands it prints.
+3. Back up the key file and its passphrase. Installed apps trust no other key.
+
+The update key only signs updates. The builds have no Apple or Microsoft signature.
+
+For each release:
 
 1. Bump the version with `uv version 1.2.0`, and `VERSION` in `web/src/guide.ts`. If older apps are no longer safe to use, raise `packaging/oldest-safe-version.txt`.
-2. Push the tag (`v1.2.0`) and approve the run. It attaches the signed builds and `update.json` to a draft release. It asks for approval again before signing `update.json`.
+2. Push the tag (`v1.2.0`). Once every platform is built and tested, approve the run. It then attaches the builds and the signed `update.json` to a draft release.
 3. Try the files, then publish the draft. That also publishes to PyPI, and installed apps start offering the update.
 4. Only then merge to `main`: the website links to this exact version, so its downloads must already exist.
 

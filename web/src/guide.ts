@@ -36,6 +36,8 @@ interface OsGuide {
   label: string;
   downloads: Download[];
   installApp: string;
+  // The builds have no Apple or Microsoft signature, so the OS warns once.
+  allowApp?: string;
   appNote?: string;
   terminal: string;
   installUv: string;
@@ -49,6 +51,8 @@ export const OS_GUIDES: Record<Os, OsGuide> = {
       download("Download for Intel", "macos-x64.dmg"),
     ],
     installApp: "Open the downloaded file and drag ETH Rescue into Applications. Then open it from there.",
+    allowApp:
+      "macOS will say it can't verify the app. Close that message, go to System Settings → Privacy & Security, scroll to Security and click Open Anyway. You only do this once.",
     appNote: "Not sure which Mac you have? Choose Apple menu → About This Mac. M1 or later is Apple silicon.",
     terminal: "the Terminal app (Applications → Utilities → Terminal)",
     installUv: "curl -LsSf https://astral.sh/uv/install.sh | sh",
@@ -66,6 +70,8 @@ export const OS_GUIDES: Record<Os, OsGuide> = {
     label: "Windows",
     downloads: [download("Download for Windows (x64)", "windows-x64.exe")],
     installApp: "Run the downloaded installer. It doesn't need administrator rights. Then open ETH Rescue.",
+    allowApp:
+      "If Windows says it protected your PC, click More info, then Run anyway. If Smart App Control blocks it, use a different computer.",
     terminal: "PowerShell (Start menu → PowerShell)",
     installUv: 'powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"',
   },

@@ -1,9 +1,5 @@
 """Build, self-test and package the app for the OS this runs on:
-uv run --extra desktop --group bundle python packaging/build.py
-
-On macOS, MACOS_SIGN_IDENTITY signs with that certificate, and NOTARY_KEY_FILE,
-NOTARY_KEY_ID and NOTARY_ISSUER_ID then notarize. On Windows the workflow signs
-between the two steps, so that the installer holds signed files."""
+uv run --extra desktop --group bundle python packaging/build.py"""
 
 import argparse
 import hashlib
@@ -63,32 +59,12 @@ def download(url: str, sha256: str, path: Path) -> Path:
     return path
 
 
-def notarize(path: Path, ticket_for: Path) -> None:
-    """Apple scans `path`; the ticket lets `ticket_for` open without a connection."""
-    run("xcrun", "notarytool", "submit", path, "--wait", "--timeout", "20m",
-        "--key", os.environ["NOTARY_KEY_FILE"],
-        "--key-id", os.environ["NOTARY_KEY_ID"],
-        "--issuer", os.environ["NOTARY_ISSUER_ID"])  # fmt: skip
-    # Fails if Apple rejected the upload, because then there is no ticket.
-    run("xcrun", "stapler", "staple", ticket_for)
-
-
 def package_macos(dist: Path, out: Path) -> None:
-    identity = os.environ.get("MACOS_SIGN_IDENTITY")
-    if identity:
-        app = dist / f"{NAME}.app"
-        with tempfile.TemporaryDirectory() as folder:
-            archive = Path(folder) / "app.zip"
-            run("ditto", "-c", "-k", "--keepParent", app, archive)
-            notarize(archive, ticket_for=app)
     with tempfile.TemporaryDirectory() as folder:
         run("ditto", dist / f"{NAME}.app", Path(folder) / f"{NAME}.app")
         (Path(folder) / "Applications").symlink_to("/Applications")
         run("hdiutil", "create", "-quiet", "-ov", "-volname", NAME,
             "-srcfolder", folder, "-format", "UDZO", out)  # fmt: skip
-    if identity:
-        run("codesign", "--sign", identity, "--timestamp", out)
-        notarize(out, ticket_for=out)
 
 
 def package_windows(dist: Path, out: Path) -> None:
@@ -134,20 +110,17 @@ PACKAGERS = {
 }
 
 
-def build_app(work: Path, config: Path) -> None:
-    """`work` receives PyInstaller's folders."""
+def build(out_dir: Path, work: Path, config: Path) -> Path:
+    """The finished download. `work` receives PyInstaller's folders."""
     dist = work / "dist"
     run(sys.executable, "-m", "PyInstaller", "--noconfirm", "--log-level", "WARN",
         "--distpath", dist, "--workpath", work / "build", HERE / "desktop.spec",
         UPDATE_CONFIG=str(config))  # fmt: skip
     run(executable(dist), "--self-test")
-
-
-def package_app(out_dir: Path, work: Path) -> Path:
     package, suffix = PACKAGERS[sys.platform]
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir.resolve() / f"eth-rescue-{platform_name()}{suffix}"
-    package(work / "dist", out)
+    package(dist, out)
     return out
 
 
@@ -157,13 +130,8 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=root / "dist/release")
     parser.add_argument("--work", type=Path, default=root)
     parser.add_argument("--config", type=Path, default=HERE / "update-config.json")
-    parser.add_argument("--step", choices=("app", "package"), help="default: both")
     args = parser.parse_args()
-    work = args.work.resolve()
-    if args.step != "package":
-        build_app(work, args.config.resolve())
-    if args.step != "app":
-        print(package_app(args.out, work))
+    print(build(args.out, args.work.resolve(), args.config.resolve()))
 
 
 if __name__ == "__main__":

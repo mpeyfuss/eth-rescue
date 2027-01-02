@@ -1,15 +1,10 @@
 name: Desktop app
 
-# Pull requests build unsigned. A version tag builds signed, then attaches the
-# builds and the signed update.json to a draft release. Signing secrets live in the
-# "release" environment, so nothing is signed until a reviewer approves the run.
+# Every run keeps its builds as workflow artifacts. A version tag also attaches them
+# to a draft release, with an update.json signed by the update key. That key lives in
+# the "release" environment, so nothing is signed until a reviewer approves the run.
 on:
   workflow_dispatch:
-    inputs:
-      sign:
-        description: Sign the builds, to try the certificates without a release
-        type: boolean
-        default: false
   push:
     tags: ["v*"]
   pull_request:
@@ -31,11 +26,7 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    environment: ${{ (github.ref_type == 'tag' || inputs.sign) && 'release' || '' }}
-    permissions:
-      contents: read
-      id-token: write
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -48,7 +39,6 @@ jobs:
       run:
         shell: bash
     env:
-      SIGN: ${{ github.ref_type == 'tag' || inputs.sign }}
       # The Linux runner has no FUSE, so AppImages unpack themselves to run.
       APPIMAGE_EXTRACT_AND_RUN: "1"
       DISPLAY_WRAPPER: ${{ matrix.name == 'linux-x64' && 'xvfb-run -a' || '' }}
@@ -69,81 +59,8 @@ jobs:
         if: runner.os == 'Windows'
         run: choco install innosetup --version=6.7.1 --no-progress -y
       - run: uv sync --locked --extra desktop --group bundle
-      - name: Import the Apple certificate
-        id: apple
-        if: env.SIGN == 'true' && runner.os == 'macOS'
-        env:
-          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          API_KEY: ${{ secrets.APPLE_API_KEY }}
-        run: |
-          umask 077
-          keychain="$RUNNER_TEMP/signing.keychain-db"
-          password="$(uuidgen)"
-          base64 -d <<< "$CERTIFICATE" > "$RUNNER_TEMP/certificate.p12"
-          security create-keychain -p "$password" "$keychain"
-          security set-keychain-settings -lut 3600 "$keychain"
-          security unlock-keychain -p "$password" "$keychain"
-          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
-            -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          rm "$RUNNER_TEMP/certificate.p12"
-          security set-key-partition-list -S apple-tool:,apple: -s \
-            -k "$password" "$keychain" > /dev/null
-          security list-keychains -d user -s "$keychain" login.keychain-db
-          identity="$(security find-identity -v -p codesigning "$keychain" |
-            sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)"
-          test -n "$identity" || { echo "::error::No valid Developer ID Application certificate"; exit 1; }
-          printf '%s\n' "$API_KEY" > "$RUNNER_TEMP/notary.p8"
-          echo "identity=$identity" >> "$GITHUB_OUTPUT"
-      - name: Build and self-test
-        env:
-          MACOS_SIGN_IDENTITY: ${{ steps.apple.outputs.identity }}
-        run: $DISPLAY_WRAPPER uv run --no-sync python packaging/build.py --step app
-      - name: Log in to Azure
-        if: env.SIGN == 'true' && runner.os == 'Windows'
-        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
-        with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-      - name: Sign the Windows app
-        if: env.SIGN == 'true' && runner.os == 'Windows'
-        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
-        with:
-          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ secrets.AZURE_SIGNING_PROFILE }}
-          files-folder: ${{ github.workspace }}\dist\ETH Rescue
-          files-folder-filter: exe,dll,pyd
-          files-folder-recurse: true
-      - name: Package
-        env:
-          MACOS_SIGN_IDENTITY: ${{ steps.apple.outputs.identity }}
-          NOTARY_KEY_FILE: ${{ runner.temp }}/notary.p8
-          NOTARY_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          NOTARY_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
-        run: uv run --no-sync python packaging/build.py --step package --out out
-      - name: Sign the Windows installer
-        if: env.SIGN == 'true' && runner.os == 'Windows'
-        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
-        with:
-          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ secrets.AZURE_SIGNING_PROFILE }}
-          files-folder: ${{ github.workspace }}\out
-          files-folder-filter: exe
-      - name: Check the signatures as a user's computer would
-        if: env.SIGN == 'true' && runner.os != 'Linux'
-        run: |
-          if [ "$RUNNER_OS" = macOS ]; then
-            spctl --assess --type execute --verbose "dist/ETH Rescue.app"
-            spctl --assess --type open --context context:primary-signature --verbose out/*.dmg
-          else
-            pwsh -Command 'Get-ChildItem "out/*.exe", "dist/ETH Rescue/*.exe" | ForEach-Object {
-              $s = Get-AuthenticodeSignature $_; "$($_.Name): $($s.Status)"
-              if ($s.Status -ne "Valid") { exit 1 } }'
-          fi
-      # Builds its own unsigned copies with a throwaway update key.
+      - name: Build, self-test and package
+        run: $DISPLAY_WRAPPER uv run --no-sync python packaging/build.py --out out
       - name: Update an installed copy
         run: $DISPLAY_WRAPPER uv run --no-sync python packaging/demo_update.py --check
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

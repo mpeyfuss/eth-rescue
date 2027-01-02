@@ -111,7 +111,10 @@ function AppSteps({ os, preparing }: StepsProps) {
           </a>
         </span>
       </li>
-      <li>{guide.installApp}</li>
+      <li>
+        {guide.installApp}
+        {guide.allowApp && <p className="muted">{guide.allowApp}</p>}
+      </li>
       <li>
         {preparing ? (
           <>

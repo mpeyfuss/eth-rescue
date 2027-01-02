@@ -26,12 +26,12 @@ Download the app for macOS, Windows or Linux from the [latest release](https://g
 Run a pinned release so a cached older eth-rescue, with a different plan format, is never used:
 
 ```sh
-uvx eth-rescue@1.2.0 --help
-uvx eth-rescue@1.2.0 gas-wallet new          # optional: a fresh wallet to pay fees (--out FILE saves the key to a private file)
-uvx eth-rescue@1.2.0 validate plan.json      # schema + calldata check, offline, no keys
-uvx eth-rescue@1.2.0 simulate plan.json      # build and simulate phase 1, never sends
-uvx eth-rescue@1.2.0 run plan.json           # the rescue
-uvx eth-rescue@1.2.0 schema                  # print the plan JSON Schema
+uvx eth-rescue@1.2.1 --help
+uvx eth-rescue@1.2.1 gas-wallet new          # optional: a fresh wallet to pay fees (--out FILE saves the key to a private file)
+uvx eth-rescue@1.2.1 validate plan.json      # schema + calldata check, offline, no keys
+uvx eth-rescue@1.2.1 simulate plan.json      # build and simulate phase 1, never sends
+uvx eth-rescue@1.2.1 run plan.json           # the rescue
+uvx eth-rescue@1.2.1 schema                  # print the plan JSON Schema
 ```
 
 Each command's `--help` lists its flags and exit codes. `--json` prints NDJSON events on stdout; warnings and errors go to stderr. To use your own RPC, set `ETH_RESCUE_RPC_URL` rather than passing `--rpc`, so an API key in the URL stays out of your shell history (printed errors never show URL paths).
@@ -41,7 +41,7 @@ Each command's `--help` lists its flags and exit codes. `--json` prints NDJSON e
 If `run` simulates cleanly but ends with "Not included", builders may not be picking up the bundle. First check on a block explorer that the gas wallet sent nothing, then send the rescue through [MEV Blocker](https://docs.mevblocker.io/) instead:
 
 ```sh
-uvx eth-rescue@1.2.0 run plan.json --submit-via mevblocker
+uvx eth-rescue@1.2.1 run plan.json --submit-via mevblocker
 ```
 
 It still simulates on the Flashbots relay and asks before sending. It then sends one private transaction, once, to MEV Blocker's `/fullprivacy` endpoint and watches for `options.max_blocks` blocks (at most 50, when the signed request expires). The differences from a bundle:

@@ -4,7 +4,7 @@ export type Tool = "app" | "cli";
 
 // Pinned to the release that reads these plans, so neither a cached older
 // eth-rescue nor a future incompatible one is used.
-export const VERSION = "1.2.0";
+export const VERSION = "1.2.1";
 export const CLI = `uvx eth-rescue@${VERSION}`;
 const RELEASES = "https://github.com/mpeyfuss/eth-rescue/releases";
 export const RELEASE_PAGE = `${RELEASES}/tag/v${VERSION}`;

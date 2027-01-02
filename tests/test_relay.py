@@ -102,11 +102,13 @@ def test_simulate_builds_expected_call_bundle_request(monkeypatch):
     monkeypatch.setattr(
         client,
         "_request",
-        lambda method, params: calls.append((method, params))
-        or {
-            "bundleHash": "0xbundle",
-            "results": [{"txHash": "0xtx", "gasUsed": 21_000}, {"gasUsed": 30_000}],
-        },
+        lambda method, params: (
+            calls.append((method, params))
+            or {
+                "bundleHash": "0xbundle",
+                "results": [{"txHash": "0xtx", "gasUsed": 21_000}, {"gasUsed": 30_000}],
+            }
+        ),
     )
 
     result = client.simulate(
@@ -281,8 +283,10 @@ def test_private_rpc_sends_the_raw_transaction_once(monkeypatch):
     requests = []
     monkeypatch.setattr(
         "eth_rescue.relay.requests.post",
-        lambda url, **kwargs: requests.append((url, kwargs))
-        or Response({"jsonrpc": "2.0", "id": 1, "result": "0xhash"}),
+        lambda url, **kwargs: (
+            requests.append((url, kwargs))
+            or Response({"jsonrpc": "2.0", "id": 1, "result": "0xhash"})
+        ),
     )
 
     result = PrivateRPC("Private", "https://private.example").send_transaction(

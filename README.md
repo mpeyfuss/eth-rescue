@@ -159,9 +159,9 @@ The update key only signs updates. The builds have no Apple or Microsoft signatu
 For each release:
 
 1. Bump the version with `uv version 1.2.0`, and `VERSION` in `web/src/guide.ts`. If older apps are no longer safe to use, raise `packaging/oldest-safe-version.txt`.
-2. Push the tag (`v1.2.0`). Once every platform is built and tested, approve the run. It then attaches the builds and the signed `update.json` to a draft release.
-3. Try the files, then publish the draft. That also publishes to PyPI, and installed apps start offering the update.
-4. Only then merge to `main`: the website links to this exact version, so its downloads must already exist.
+2. Merge to `main`, then push the tag (`v1.2.0`) from there straight away: the website already links to this version, and its downloads only work once the release is published.
+3. Once every platform is built and tested, approve the run. It then attaches the builds and the signed `update.json` to a draft release.
+4. Try the files, then publish the draft. That also publishes to PyPI, and installed apps start offering the update.
 
 ## Developer guide
 

@@ -173,6 +173,11 @@ class Bridge:
                     "error": "Another ETH Rescue window is installing an update. "
                     "Close it, or wait for it to finish."
                 }
+            if self._copies is not None and self._copies.replaced(app_version()):
+                return {
+                    "error": "ETH Rescue was just updated. Close this window, wait a "
+                    "minute, then open it again and load your plan."
+                }
             options = RescueOptions(rpc=rpc.strip() or None, submit_via=submit_via)
             self._close_requested = False
             self._run = RescueRun(command, self._plan, self._accounts, options)
@@ -263,7 +268,9 @@ class Bridge:
             self._updating = True
             self._not_installing.clear()
         try:
-            self._updater.install()
+            version = self._updater.install()
+            if self._copies is not None:
+                self._copies.record_update(version)
             self._updater.relaunch()
         except (UpdateError, OSError) as e:
             if self._copies is not None:

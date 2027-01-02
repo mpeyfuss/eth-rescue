@@ -3,6 +3,8 @@ replacing the app's files breaks the other copies, or on Windows closes them."""
 
 import os
 import sys
+import time
+from contextlib import suppress
 from pathlib import Path
 
 if sys.platform == "win32":
@@ -40,6 +42,10 @@ else:
         fcntl.flock(fd, fcntl.LOCK_UN)
 
 
+# Longer than an installer needs, so a copy opened while one runs is caught too.
+INSTALL_SECONDS = 60
+
+
 def _default_path() -> Path:
     base = os.environ.get("LOCALAPPDATA") if sys.platform == "win32" else None
     return Path(base or Path.home() / ".cache") / "eth-rescue.lock"
@@ -48,6 +54,8 @@ def _default_path() -> Path:
 class OpenCopies:
     def __init__(self, path: Path | None = None):
         self._path = path or _default_path()
+        self._replaced = self._path.with_suffix(".updated")
+        self._opened = time.time()
         self._fd: int | None = None
         self._held: str | None = None
 
@@ -61,6 +69,22 @@ class OpenCopies:
     def take_over(self) -> bool:
         """False while another copy is open."""
         return self._hold("alone")
+
+    def record_update(self, version: str) -> None:
+        """Call before giving up the lock, so copies opened meanwhile find out."""
+        with suppress(OSError):
+            self._replaced.write_text(version, encoding="utf-8")
+
+    def replaced(self, version: str) -> bool:
+        """Whether an update replaced this copy, of `version`, since it opened. An
+        older record is ignored: that installer may have failed, and the version
+        that is still there must be able to run."""
+        try:
+            recorded = self._replaced.stat().st_mtime
+            newest = self._replaced.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return False
+        return newest != version and recorded > self._opened - INSTALL_SECONDS
 
     def _hold(self, wanted: str) -> bool:
         if self._held == wanted:

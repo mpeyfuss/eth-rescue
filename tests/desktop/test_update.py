@@ -212,6 +212,7 @@ class SlowUpdater:
         self.release.wait(5)
         if self.cancelled:
             raise UpdateError("The update was cancelled.")
+        return "99.0.0"
 
     def cancel(self):
         self.cancelled = True
@@ -278,6 +279,7 @@ def test_update_is_refused_while_another_copy_is_open(tmp_path):
     os.close(other._fd)  # as when that copy exits
     assert bridge.install_update() == {}
     assert updater.relaunched
+    assert other.replaced("1.2.0") and not OpenCopies(mine._path).replaced("99.0.0")
 
 
 def test_a_new_copy_checks_for_updates_only_once_the_old_one_closed(tmp_path):

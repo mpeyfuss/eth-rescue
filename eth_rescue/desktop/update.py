@@ -305,8 +305,9 @@ class Updater:
             return "This copy can't update itself. Download the new version instead."
         return self._installer.blocker()
 
-    def install(self) -> None:
-        """Download, verify and put the update in place. `relaunch` starts it."""
+    def install(self) -> str:
+        """Download, verify and put the update in place; returns its version.
+        `relaunch` starts it."""
         if self._update is None:
             raise UpdateError("There is no update to install.")
         if reason := self.blocker():
@@ -322,6 +323,7 @@ class Updater:
         finally:
             if not isinstance(self._installer, WindowsInstaller):
                 shutil.rmtree(folder, ignore_errors=True)
+        return self._update.version
 
     def cancel(self) -> None:
         self._cancelled = True

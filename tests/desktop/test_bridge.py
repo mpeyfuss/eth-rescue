@@ -266,6 +266,15 @@ def test_a_rescue_waits_while_another_copy_installs_an_update(
     assert ready.start("run", "", "flashbots") == {}
 
 
+def test_a_window_left_over_from_before_an_update_cannot_start_a_rescue(
+    ready, tmp_path
+):
+    ready._copies = OpenCopies(tmp_path / "lock")
+    OpenCopies(tmp_path / "lock").record_update("99.0.0")
+
+    assert "updated" in ready.start("run", "", "flashbots")["error"]
+
+
 def test_close_is_refused_and_announced_only_while_running(ready, monkeypatch, window):
     _engine(monkeypatch, lambda ctx, confirm: ctx.sleep(60))
     assert ready._allow_close()
